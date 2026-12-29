@@ -112,3 +112,5 @@ dialog::backdrop { background: rgba(30, 20, 10, 0.45); }
 
 /* The tuner test page shares this stylesheet. */
 .card.pad { padding: 16px 18px; }
+.level { flex: 1; height: 8px; background: var(--next-bg); border-radius: 4px; overflow: hidden; }
+.level > div { height: 100%; width: 0; background: var(--hit-line); }

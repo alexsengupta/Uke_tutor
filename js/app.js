@@ -1,6 +1,6 @@
-import { LESSONS, semitones } from './songs.js?v=11';
-import { Listener, detectFundamental } from './detect.js?v=11';
-import { pluckWave } from './synth.js?v=11';
+import { LESSONS, semitones } from './songs.js?v=12';
+import { Listener, detectFundamental } from './detect.js?v=12';
+import { pluckWave } from './synth.js?v=12';
 
 const $ = (id) => document.getElementById(id);
 const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
@@ -42,6 +42,18 @@ function selection() {
 // ---------- audio ----------
 const WINDOW = 8192;
 let ctx = null, detectIn = null, listener = null, buf = null, micOn = false;
+// Microphones differ a great deal in level (a tablet's can be twenty times
+// quieter than a laptop's), so the input is turned up until a firm pluck
+// reaches a standard loudness. The change is slow, so it never looks like a pluck.
+let micGain = null, loudest = 0, lastGainAt = 0;
+const TARGET_LEVEL = 0.1, MAX_GAIN = 50;
+function adjustInput(now) {
+  const gain = micGain.gain.value;
+  const raw = listener.rms / gain;                         // level as the microphone delivered it
+  loudest = Math.max(raw, loudest * Math.pow(0.5, (now - lastGainAt) / 30));
+  lastGainAt = now;
+  if (loudest > 0.0005) micGain.gain.setTargetAtTime(Math.min(MAX_GAIN, Math.max(1, TARGET_LEVEL / loudest)), now, 0.8);
+}
 
 async function ensureAudio() {
   if (!ctx) {
@@ -60,6 +72,7 @@ async function ensureAudio() {
       buf.copyWithin(0, input.length);
       buf.set(input, buf.length - input.length);
       listener.process(buf, ctx.currentTime);
+      if (micGain) adjustInput(ctx.currentTime);
       if (run && !run.done) step();
     };
     detectIn.connect(tap).connect(mute).connect(ctx.destination);
@@ -78,7 +91,8 @@ async function enableMic() {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
-    ctx.createMediaStreamSource(stream).connect(detectIn);
+    micGain = ctx.createGain();
+    ctx.createMediaStreamSource(stream).connect(micGain).connect(detectIn);
     micOn = true;
     return true;
   } catch (err) {
@@ -418,6 +432,9 @@ function setReference(hz) {
 
 function updateTuner(now) {
   const f = listener.rms > 0.008 ? detectFundamental(buf, ctx.sampleRate) : null;
+  $('micLevel').style.width = `${Math.min(100, Math.round(Math.sqrt(listener.rms / TARGET_LEVEL) * 70))}%`;
+  $('micInfo').textContent = !micOn ? '' : micGain && micGain.gain.value > 1.5
+    ? `Quiet microphone: turned up ${Math.round(micGain.gain.value)} times.` : 'Microphone level is good.';
   if (!f) {
     if (now - lastHeard > 1.2) {
       $('heard').textContent = micOn ? 'Listening' : 'Microphone off';
@@ -524,7 +541,7 @@ function init() {
     d.addEventListener('click', (e) => { if (e.target === d) d.close(); });   // click outside closes
   }
 
-  $('version').textContent = 'v11';
+  $('version').textContent = 'v12';
   changed();
   requestAnimationFrame(frame);
 }

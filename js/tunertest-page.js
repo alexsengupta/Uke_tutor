@@ -1,8 +1,8 @@
 // Tuner test page: records each open string and a speaker tone, analyses
 // them, and writes a report. Add ?selftest to the address to feed generated
 // notes through the same path in place of the microphone.
-import { analyseNote, nearestNote, cents } from './tunertest.js?v=t1';
-import { pluckWave } from './synth.js?v=t1';
+import { analyseNote, nearestNote, cents } from './tunertest.js?v=t2';
+import { pluckWave } from './synth.js?v=t2';
 
 const $ = (id) => document.getElementById(id);
 const SELFTEST = new URLSearchParams(location.search).has('selftest');
@@ -12,7 +12,7 @@ const fmt = (c) => (c === null || !isFinite(c) ? '  n/a' : (c >= 0 ? '+' : '') +
 
 let ctx, input, track = null;
 let store, filled, sampleCount, firstAt, lastAt, floor, recent, wantOnset, onsetAt;
-let results, tone, cancelled = 0;
+let results, tone, cancelled = 0, peakRms = 0, lastPeak = 0;
 
 const say = (text, hint = '') => { $('prompt').textContent = text; $('hint').textContent = hint; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -40,10 +40,11 @@ async function setup() {
     let s = 0;
     for (let i = 0; i < x.length; i++) s += x[i] * x[i];
     const rms = Math.sqrt(s / x.length);
-    $('level').style.width = Math.min(100, rms * 600) + '%';
+    $('level').style.width = Math.min(100, Math.sqrt(rms) * 220) + '%';
+    if (rms > peakRms) peakRms = rms;
     // A pluck: clearly louder than the room and than the last third of a second.
     const before = recent.length ? recent.reduce((a, b) => a + b, 0) / recent.length : 0;
-    if (wantOnset && onsetAt === null && rms > Math.max(0.012, 5 * (floor ?? 0)) && rms > 2.5 * before) onsetAt = filled;
+    if (wantOnset && onsetAt === null && rms > Math.max(0.0015, 5 * (floor ?? 0)) && rms > 2.5 * before) onsetAt = filled;
     recent.push(rms); if (recent.length > 7) recent.shift();
     filled += x.length;
   };
@@ -53,7 +54,7 @@ async function setup() {
 
 // Wait for a pluck, then return the samples from just before it for TAKE seconds.
 async function take(run, timeout = 30) {
-  onsetAt = null; wantOnset = true;
+  onsetAt = null; wantOnset = true; peakRms = 0;
   const t0 = performance.now();
   while (onsetAt === null) {
     if (run !== cancelled || performance.now() - t0 > timeout * 1000) { wantOnset = false; return null; }
@@ -62,6 +63,7 @@ async function take(run, timeout = 30) {
   wantOnset = false;
   const start = onsetAt, need = Math.round(TAKE * ctx.sampleRate);
   while (filled - start < need && filled >= start) { if (run !== cancelled) return null; await sleep(30); }
+  lastPeak = peakRms;
   return store.slice(start, start + need);
 }
 
@@ -116,9 +118,9 @@ function report() {
   L.push('spectral = long-window spectrum peak; base = app\'s current tuner method; whole = app\'s first tuner method.');
   for (const { label, r } of results) {
     L.push('');
-    if (!r || !r.note) { L.push(`${label}: not heard`); continue; }
+    if (!r || !r.note) { L.push(`${label}: not heard${r && r.peak ? ` (a sound was recorded, loudest level ${r.peak.toFixed(4)}, but no steady pitch found)` : ''}`); continue; }
     const ref = r.note.freq;
-    L.push(`${label}: ${r.note.name}  spectral ${r.spectral.toFixed(3)} Hz = ${fmt(cents(r.spectral, ref))}`);
+    L.push(`${label}: ${r.note.name}  spectral ${r.spectral.toFixed(3)} Hz = ${fmt(cents(r.spectral, ref))}${r.peak ? `  loudest level ${r.peak.toFixed(4)}` : ''}`);
     for (const s of r.stages) {
       L.push(`  ${s.label.padEnd(6)} ${s.from.toFixed(1)}-${s.to.toFixed(1)}s  base ${fmt(s.base ? cents(s.base, ref) : null)}   whole ${fmt(s.whole ? cents(s.whole, ref) : null)}`);
     }
@@ -158,6 +160,7 @@ async function runTest() {
     const x = await take(run);
     if (run !== cancelled) return;
     const r = x ? analyseNote(x, ctx.sampleRate) : null;
+    if (r) r.peak = lastPeak;
     results.push({ label: `Open ${s} string`, r });
     addRow(`Open ${s}`, r);
     say(r && r.note ? `Got it: ${r.note.name}.` : `Did not hear the ${s} string.`, 'Rest your hand on the strings to stop them.');

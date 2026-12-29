@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ukulele trainer</title>
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 <main>
@@ -67,6 +67,9 @@
     <div id="tunerText" class="muted">Pluck one string on its own.</div>
   </div>
   <p class="muted">Open strings, from the one nearest your face: G, C, E, A.</p>
+  <div class="setting"><span class="muted">Microphone</span>
+    <div class="level" aria-hidden="true"><div id="micLevel"></div></div></div>
+  <p class="muted" id="micInfo"></p>
   <form method="dialog" class="row end">
     <a href="tuner-test.html">Tuner test page</a>
     <button type="submit" class="primary">Done</button>
@@ -97,6 +100,6 @@
     <button type="submit" class="primary">Done</button>
   </form>
 </dialog>
-<script type="module" src="js/app.js?v=11"></script>
+<script type="module" src="js/app.js?v=12"></script>
 </body>
 </html>
