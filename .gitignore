@@ -3,3 +3,6 @@
 IMG_*.jpg
 .claude/
 .DS_Store
+
+# Your own songs (words and chords) stay on this computer.
+my-songs/

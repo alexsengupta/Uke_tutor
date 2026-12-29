@@ -274,108 +274,166 @@ export const LESSONS = [
 export const semitones = (n) => (n.h ? ({ 12: 12, 7: 19, 5: 24 })[n.f] ?? n.f : n.f);
 
 
-// ---------- songs: chords with words ----------
-// A song is written as plain text, in either of the two ways chord sheets are
-// usually laid out:
-//   chords in brackets among the words      [C]Row, row, [G7]row your boat
-//   a line of chords above a line of words  (C)        (G7)
-//                                           Row, row, row your boat
-// Round or square brackets both work, and a line of bare chord names counts
-// too. [C:2] gives that chord 2 beats in place of the song's usual number.
+// ---------- songs: words with chords, notes and bits of melody ----------
+// A song is plain text, one line of the sheet per line:
+//   [C]Row, row, [G7]row your boat      chords in brackets where they change
+//   (C)        (G7)                     or a line of chords above a line of words
+//   Row, row, row your boat
+//   # Chorus                            a section heading (Chorus: or Verse 2 also work)
+//   > Strum: D DU UDU                   a note to yourself, shown as the song reaches it
+//   tab: A2 A3 E0:1 | [Am]C0+G2:2       a piece of melody: string and fret, :beats, r = rest, | = bar line
 const CHORD_NAME = /^[A-G][#b]?(?:maj|min|dim|aug|sus|add|m)?\d*(?:sus[24]|add\d+)?(?:\/[A-G][#b]?)?$/;
-const INLINE = /[\[(]([A-G][^\])\s:]*)(?::([\d.]+))?[\])]/g;
+const INLINE = /[\[(]([A-G][^\])\s:]*)(?::[\d.]+)?[\])]/g;
+// A short line of plain words ending in a colon, or a usual section word, is a heading.
+const isHeading = (line) => /^#/.test(line.trim()) || /^[\[(]?[A-Za-z]+( [A-Za-z0-9]+)?[\])]?:$/.test(line.trim())
+  || /^[\[(]?(intro|verse|chorus|bridge|outro|ending|solo|instrumental)( \d+)?[\])]?:?$/i.test(line.trim());
+const isSpecial = (line) => /^\s*>/.test(line) || /^\s*tab:/i.test(line);
+const hasInline = (line) => [...line.matchAll(INLINE)].some((m) => CHORD_NAME.test(m[1]));
 
-export function parseSong(text, beats = 4) {
-  const lines = text.replace(/\r/g, '').split('\n').map((l) => l.replace(/\s+$/, ''));
-  const chordsOf = (line) => {            // the chords on a chords-only line, with their columns; else null
-    const out = [];
-    const re = /\S+/g;
-    let m;
-    while ((m = re.exec(line))) {
-      for (const part of m[0].match(/[\[(][^\])]*[\])]|[^\[\]()]+/g) || []) {
-        const bare = part.replace(/[\[\]()]/g, '');
-        if (/^x\d+$/i.test(bare) || bare === '') continue;
-        const [name, b] = bare.split(':');
-        if (!CHORD_NAME.test(name)) return null;
-        out.push({ name, beats: b ? parseFloat(b) : beats, col: m.index + m[0].indexOf(part) });
-      }
+// The chords on a line that holds nothing but chords, with their columns; otherwise null.
+function chordsOnly(line) {
+  const out = [];
+  for (const m of line.matchAll(/\S+/g)) {
+    for (const part of m[0].match(/[\[(][^\])]*[\])]|[^\[\]()]+/g) || []) {
+      const bare = part.replace(/[\[\]()]/g, '');
+      if (/^x\d+$/i.test(bare) || bare === '') continue;
+      const name = bare.split(':')[0];
+      if (!CHORD_NAME.test(name)) return null;
+      out.push({ name, col: m.index + m[0].indexOf(part) });
     }
-    return out.length ? out : null;
-  };
-  // A short line of plain words ending in a colon, or a single word, is a heading (Chorus:, Verse 2:, Intro).
-  const heading = (line) => /^[\[(]?[A-Za-z]+( [A-Za-z0-9]+)?[\])]?:$/.test(line.trim()) || /^[\[(]?(intro|verse|chorus|bridge|outro|ending|solo|instrumental)( \d+)?[\])]?:?$/i.test(line.trim());
-  const events = [];
-  let section = '';
-  let fresh = true;                       // the next chord starts a new line of the sheet
-  const add = (name, b, lyric) => { events.push({ name, beats: b, lyric: lyric.trim(), ...(section ? { section } : {}), ...(fresh ? { line: true } : {}) }); section = ''; fresh = false; };
-  const tail = (words) => {               // words sung before the next chord arrives
-    if (!words.trim()) return;
-    if (events.length) events[events.length - 1].lyric = `${events[events.length - 1].lyric} ${words.trim()}`.trim();
-    else section = section || '';
-    return events.length ? undefined : words.trim();
-  };
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line.trim()) continue;
-    fresh = true;
-    const above = chordsOf(line);
+  }
+  return out.length ? out : null;
+}
+
+// Where a chord placed at `pos` takes effect: the start of the word it sits on,
+// or the end of the line if it sits past the last word.
+export function wordStart(words, pos) {
+  if (pos >= words.length) return words.length;
+  let k = pos;
+  while (k > 0 && words[k - 1] !== ' ') k--;
+  return k;
+}
+
+// Text -> the lines of the sheet. A line of words carries its chords by position.
+export function readSheet(text) {
+  const raw = text.replace(/\r/g, '').split('\n').map((l) => l.replace(/\s+$/, ''));
+  const out = [];
+  const spread = (names) => names.map((name, k) => ({ pos: k * 8, name }));
+  for (let i = 0; i < raw.length; i++) {
+    const line = raw[i];
+    if (!line.trim()) { if (out.length && out[out.length - 1].type !== 'blank') out.push({ type: 'blank' }); continue; }
+    if (/^\s*>/.test(line)) { out.push({ type: 'note', text: line.replace(/^\s*>\s*/, '') }); continue; }
+    if (/^\s*tab:/i.test(line)) { out.push({ type: 'tab', text: line.replace(/^\s*tab:\s*/i, '') }); continue; }
+    const above = chordsOnly(line);
     if (above) {
-      const words = i + 1 < lines.length && lines[i + 1].trim() && !chordsOf(lines[i + 1]) && !heading(lines[i + 1]) && !INLINE.test(lines[i + 1]) ? lines[i + 1] : null;
-      INLINE.lastIndex = 0;
-      if (words === null) { above.forEach((c) => add(c.name, c.beats, '')); continue; }
+      const next = raw[i + 1];
+      const words = next !== undefined && next.trim() && !isSpecial(next) && !chordsOnly(next) && !isHeading(next) && !hasInline(next) ? next : null;
+      if (words === null) { out.push({ type: 'line', words: '', chords: spread(above.map((c) => c.name)) }); continue; }
       i++;
-      // Cut the words where each chord sits, moving back to the start of the word.
-      const cuts = above.map((c) => { let k = Math.min(c.col, words.length); while (k > 0 && words[k - 1] !== ' ') k--; return k; });
-      const lead = tail(words.slice(0, cuts[0]));
-      above.forEach((c, k) => add(c.name, c.beats, (k === 0 && lead ? lead + ' ' : '') + words.slice(cuts[k], k + 1 < cuts.length ? cuts[k + 1] : undefined)));
+      out.push({ type: 'line', words, chords: above.map((c) => ({ pos: Math.min(c.col, words.length), name: c.name })) });
       continue;
     }
-    INLINE.lastIndex = 0;
-    if (INLINE.test(line)) {
-      INLINE.lastIndex = 0;
-      let last = 0, m, pending = null;
-      const lead = [];
-      while ((m = INLINE.exec(line))) {
-        const between = line.slice(last, m.index);
-        if (pending) add(pending.name, pending.beats, (lead.length ? lead.pop() + ' ' : '') + between);
-        else { const l = tail(between); if (l) lead.push(l); }
-        pending = CHORD_NAME.test(m[1]) ? { name: m[1], beats: m[2] ? parseFloat(m[2]) : beats } : null;
+    if (hasInline(line)) {
+      let words = '', last = 0;
+      const chords = [];
+      for (const m of line.matchAll(INLINE)) {
+        if (!CHORD_NAME.test(m[1])) continue;            // (Ah) and the like are words, not chords
+        words += line.slice(last, m.index);
+        chords.push({ pos: words.length, name: m[1] });
         last = m.index + m[0].length;
       }
-      if (pending) add(pending.name, pending.beats, (lead.length ? lead.pop() + ' ' : '') + line.slice(last));
+      words += line.slice(last);
+      out.push(words.trim() ? { type: 'line', words, chords } : { type: 'line', words: '', chords: spread(chords.map((c) => c.name)) });
       continue;
     }
-    // A short line with no chords is a heading (Chorus, Verse 2); anything else is words carried on.
-    if (heading(line)) section = line.trim().replace(/[\[\]():]/g, '');
-    else tail(line);
+    if (isHeading(line)) { out.push({ type: 'heading', text: line.trim().replace(/^#\s*/, '').replace(/[\[\]():]/g, '') }); continue; }
+    out.push({ type: 'line', words: line, chords: [] });
   }
-  // Chords the app has no shape for are left out; their words join the chord before.
-  const unknown = [...new Set(events.filter((e) => !CHORDS[e.name]).map((e) => e.name))];
-  const known = [];
-  for (const e of events) {
-    if (CHORDS[e.name]) known.push(e);
-    else if (known.length && e.lyric) known[known.length - 1].lyric = `${known[known.length - 1].lyric} ${e.lyric}`.trim();
-  }
-  return { events: known, unknown };
+  while (out.length && out[out.length - 1].type === 'blank') out.pop();
+  return out;
 }
 
-// Turn a song into something the Songs tab can scroll: its chords in order, each with its words.
-export function songLesson({ id, title, text, beats = 4, bpm = 100 }) {
-  const { events, unknown } = parseSong(text, beats);
+// The lines of the sheet -> text, always with the chords in brackets among the words.
+export function writeSheet(lines) {
+  return lines.map((l) => {
+    if (l.type === 'blank') return '';
+    if (l.type === 'heading') return `# ${l.text}`;
+    if (l.type === 'note') return `> ${l.text}`;
+    if (l.type === 'tab') return `tab: ${l.text}`;
+    const chords = [...l.chords].sort((x, y) => x.pos - y.pos);
+    if (!l.words.trim()) return chords.map((c) => `[${c.name}]`).join(' ');
+    let s = '', last = 0;
+    for (const c of chords) { const p = Math.min(c.pos, l.words.length); s += l.words.slice(last, p) + `[${c.name}]`; last = p; }
+    return s + l.words.slice(last);
+  }).join('\n');
+}
+
+// What is wrong with a line of melody, or '' if it reads cleanly.
+export function checkTab(text) {
+  try { text.split('|').forEach((part) => part.trim() && parseBar(part, 0, 1)); return ''; } catch (e) { return e.message.replace(/ in bar.*$/, ''); }
+}
+
+const chordNotes = (name) => (CHORDS[name] ? parseBar(strum(name), 0, 1).events[0].notes : []);
+
+// The lines of the sheet -> what scrolls along the belt, in order. Each item is
+// a chord with its words, or one note (or pinch) of a melody.
+export function songItems(lines) {
+  const items = [];
+  let section = '', memo = '', fresh = true;
+  const push = (it) => {
+    items.push({ ...it, ...(section ? { section } : {}), ...(memo ? { memo } : {}), ...(fresh ? { line: true } : {}) });
+    section = ''; memo = ''; fresh = false;
+  };
+  for (const l of lines) {
+    if (l.type === 'blank') continue;
+    if (l.type === 'heading') { section = l.text; continue; }
+    if (l.type === 'note') { if (l.text.trim()) memo = memo ? `${memo} · ${l.text.trim()}` : l.text.trim(); continue; }
+    fresh = true;
+    if (l.type === 'tab') {
+      let bar = false;
+      for (const part of l.text.split('|')) {
+        if (!part.trim()) continue;
+        let r;
+        try { r = parseBar(part, 0, 1); } catch { push({ type: 'chord', name: '', notes: [], lyric: `(melody not understood: ${part.trim()})` }); continue; }
+        let end = 0;
+        r.events.forEach((e, k) => {
+          push({ type: 'note', notes: e.notes, gap: e.t - end, beats: e.dur + (k === r.events.length - 1 ? r.end - e.t - e.dur : 0),
+            name: e.chord && e.chord !== '-' ? e.chord : '', ...(bar ? { bar: true } : {}) });
+          bar = false; end = e.t + e.dur;
+        });
+        bar = true;
+      }
+      continue;
+    }
+    const chords = [...l.chords].sort((x, y) => x.pos - y.pos);
+    if (!l.words.trim()) { chords.forEach((c) => push({ type: 'chord', name: c.name, notes: chordNotes(c.name), lyric: '' })); continue; }
+    const cuts = chords.map((c) => wordStart(l.words, c.pos));
+    const lead = l.words.slice(0, cuts.length ? cuts[0] : undefined).trim();
+    if (lead) push({ type: 'chord', name: '', notes: [], lyric: lead });       // words sung before the first change
+    chords.forEach((c, k) => push({ type: 'chord', name: c.name, notes: chordNotes(c.name), lyric: l.words.slice(cuts[k], k + 1 < cuts.length ? cuts[k + 1] : undefined).trim() }));
+  }
+  return items;
+}
+
+// A song as the Songs tab uses it. The lesson fields are only there so the rest
+// of the app has something to hold; the belt is drawn from `items`.
+export function songLesson({ id, title, text }) {
+  const items = songItems(readSheet(text));
+  const named = items.filter((it) => it.type === 'chord' && it.name);
+  const unknown = [...new Set(named.filter((it) => !CHORDS[it.name]).map((it) => it.name))];
+  const known = named.filter((it) => CHORDS[it.name]);
   const lesson = build({
-    id, group: 'Songs', title, kind: 'songs', bpm, beatsPerBar: 4,
-    bars: events.length ? events.map((e) => strum(e.name, e.beats)) : [strum('C')],
-    note: unknown.length ? `Left out, because the app does not know these chords: ${unknown.join(', ')}.` : '',
+    id, group: 'Built in', title, kind: 'songs', bpm: 100, beatsPerBar: 4,
+    bars: known.length ? known.map((it) => strum(it.name)) : [strum('C')],
+    note: unknown.length ? `No chord shape for: ${unknown.join(', ')}. They are shown by name only.` : '',
   });
-  lesson.events.forEach((e, i) => { if (events[i]) { e.lyric = events[i].lyric; if (events[i].section) e.section = events[i].section; if (events[i].line) e.line = true; } });
-  return { ...lesson, base: id, song: true, empty: !events.length };
+  return { ...lesson, base: id, song: true, items, text };
 }
 
-// Built-in songs carry chords only. Words can be added on your own device
-// with "Add a song"; they are kept there and are not part of the app.
+// The built-in song carries chords only. Words belong in your own song files,
+// which stay on your computer and are not part of the app.
 export const SONGS = [
-  songLesson({ id: 'song-bourbon', title: 'Moon over Bourbon Street (chords only)', beats: 4, bpm: 100, text: `
-Intro
+  songLesson({ id: 'song-bourbon', title: 'Moon over Bourbon Street (chords only)', text: `Intro
 Gm6 A7 Dm
 Verse
 Gm6 A7 Dm

@@ -1,6 +1,7 @@
-import { LESSONS, SONGS, songLesson, parseSong, semitones } from './songs.js?v=18';
-import { Listener, detectFundamental } from './detect.js?v=18';
-import { pluckWave } from './synth.js?v=18';
+import { LESSONS, SONGS, CHORDS, songLesson, readSheet, songItems, semitones } from './songs.js?v=19';
+import { sheetEditor } from './songedit.js?v=19';
+import { Listener, detectFundamental } from './detect.js?v=19';
+import { pluckWave } from './synth.js?v=19';
 
 const $ = (id) => document.getElementById(id);
 const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
@@ -28,12 +29,25 @@ const midiToFreq = (m) => settings.a4 * Math.pow(2, (m - 69) / 12);
 // The two tabs each remember their own lesson.
 const lessonKey = () => ({ chords: 'chordLesson', songs: 'songLesson' })[settings.tab] || 'lesson';
 // On the Chords tab every progression comes in three levels; the picker lists one level's worth.
-// Songs the user has added on this device (chords and words as pasted text).
-let mySongs = JSON.parse(localStorage.getItem('uke-songs') || '[]');
-let myLessons = [];
-const loadSongs = () => { myLessons = mySongs.map((sng) => ({ ...songLesson(sng), mine: true })); };
-loadSongs();
-const allLessons = () => [...LESSONS, ...SONGS, ...myLessons];
+// Songs exist only when the app runs from this computer (serve.py): they are
+// text files in the my-songs folder, which never goes to GitHub. The online
+// copy finds no such folder and shows no Songs tab.
+let local = false, mySongs = [], myLessons = [];
+const wantedTab = settings.tab;
+if (settings.tab === 'songs') settings.tab = 'melody';       // until the songs folder has answered
+const songApi = (name, method, body) => fetch(`api/songs/${encodeURIComponent(name)}`, { method, body, headers: { 'X-Uke': '1' } });
+async function loadLocal() {
+  try {
+    const r = await fetch('api/songs', { cache: 'no-store' });
+    const list = r.ok ? await r.json() : null;
+    if (!Array.isArray(list)) return false;
+    mySongs = list.map((x) => ({ id: `file:${x.name}`, name: x.name, title: x.name, text: x.text }));
+  } catch { return false; }
+  myLessons = mySongs.map((sng) => ({ ...songLesson(sng), group: 'Your songs', mine: true }));
+  local = true;
+  return true;
+}
+const allLessons = () => [...LESSONS, ...(local ? [...SONGS, ...myLessons] : [])];
 const tabLessons = () => allLessons().filter((l) => l.kind === settings.tab && (!l.level || l.level === settings.level));
 const lesson = () => tabLessons().find((l) => l.base === settings[lessonKey()]) || tabLessons()[0];
 const midiOf = (n) => ({ A: 69, E: 64, C: 60, G: settings.lowG ? 55 : 67 })[n.s] + semitones(n);
@@ -655,7 +669,8 @@ function syncButtons() {
 
 // Levels apply to the practice progressions, not to songs; only your own songs can be edited.
 function syncSong() {
-  $('editSong').hidden = !lesson().mine;
+  $('editSong').hidden = settings.tab !== 'songs';
+  $('editSong').textContent = lesson().mine ? 'Edit song' : 'Make my own copy';
   $('levels').hidden = settings.tab !== 'chords';
 }
 
@@ -669,7 +684,7 @@ function fillLessons() {
   }));
   if (settings.tab === 'songs') {
     const og = document.createElement('optgroup');
-    og.label = 'Your songs';
+    og.label = 'New';
     og.append(new Option('Add a song…', '+add'));
     $('lesson').append(og);
   }
@@ -685,26 +700,29 @@ function fillLessons() {
 }
 
 // ---------- the Songs tab ----------
-// No listening and no beat here: the chords and words simply scroll past a
-// marker at a speed the player sets, like a teleprompter.
+// No listening and no beat here: the words, chords and any bits of melody
+// simply scroll past a marker at a speed the player sets, like a teleprompter.
 const SONG_WORDS = '500 30px ui-serif, Georgia, serif', SONG_CHORD = '700 19px system-ui, sans-serif';
-const song = { x: 0, playing: false, last: 0, at: -1, key: '', layout: null };
+const SONG_BEAT = 84;                                              // width of one beat of melody
+const song = { x: 0, playing: false, last: 0, at: -1, of: null, layout: null };
 
-// Where each chord sits along the belt. A chord takes as much room as its words need.
+// Where each item sits along the belt. A chord takes as much room as its words
+// need; a melody note takes room in proportion to how long it lasts.
 function songLayout(canvas) {
-  const L = lesson(), key = L.id + '|' + L.events.length + '|' + (L.events[0] && L.events[0].lyric);
-  if (song.key === key && song.layout) return song.layout;
+  const L = lesson();
+  if (song.of === L && song.layout) return song.layout;
   const g = canvas.getContext('2d');
   let x = 0;
-  const xs = L.events.map((ev, i) => {
-    if (i && ev.line) x += 56;                                   // a gap where the sheet starts a new line
+  const xs = L.items.map((it, i) => {
+    if (i && it.line) x += 56;                                   // a gap where the sheet starts a new line
+    if (it.type === 'note') { x += it.gap * SONG_BEAT; const here = x; x += it.beats * SONG_BEAT; return here; }
     const here = x;
-    g.font = SONG_WORDS; const words = g.measureText(ev.lyric || '').width + 12;
-    g.font = SONG_CHORD; const name = g.measureText(ev.chord || '').width + 22;
-    x += Math.max(ev.lyric ? 0 : 70, words, name);
+    g.font = SONG_WORDS; const words = g.measureText(it.lyric || '').width + 14;
+    g.font = SONG_CHORD; const name = g.measureText(it.name || '').width + 22;
+    x += Math.max(it.lyric ? 0 : 70, words, name);
     return here;
   });
-  song.key = key; song.layout = { xs, total: x };
+  song.of = L; song.layout = { xs, total: x };
   return song.layout;
 }
 
@@ -712,6 +730,7 @@ const songIndex = (layout) => { let i = -1; while (i + 1 < layout.xs.length && l
 
 function songJump(step) {
   const layout = songLayout($('chordBelt')), i = songIndex(layout);
+  if (!layout.xs.length) return;
   const to = Math.max(0, Math.min(layout.xs.length - 1, step < 0 && song.x - layout.xs[Math.max(0, i)] > 12 ? i : i + step));
   song.x = layout.xs[to]; song.at = to - 1;
 }
@@ -723,51 +742,73 @@ function stepSong() {
     if (song.x >= layout.total) { song.x = layout.total; song.playing = false; syncButtons(); }
   }
   song.last = now;
-  const i = songIndex(layout);
-  if (i > song.at && song.playing && settings.songSound && ctx && ctx.state === 'running') pluck(lesson().events[i], ctx.currentTime + 0.02);
+  const i = songIndex(layout), it = lesson().items[i];
+  if (i > song.at && song.playing && settings.songSound && it && it.notes.length && ctx && ctx.state === 'running') pluck(it, ctx.currentTime + 0.02);
   song.at = i;
 }
 
-// The words are the main thing; each chord name sits above the word it changes on.
+// The words are the main thing; each chord name sits above the word it changes
+// on. A stretch of melody shows as four strings with fret numbers.
 function drawSongBelt() {
   const { g, w, h } = fit($('chordBelt'));
   if (!w) return;
   const L = lesson(), layout = songLayout($('chordBelt')), cur = songIndex(layout);
   const playX = Math.max(60, Math.round(w * 0.18));
+  const lanes = laneOrder(), laneY = (str) => 84 + lanes.indexOf(str) * 14;
   g.textBaseline = 'middle'; g.textAlign = 'left';
   g.fillStyle = colors.belt; box(g, 0, 26, w, h - 30, 12); g.fill();
   g.fillStyle = colors['now-bg']; box(g, playX - 10, 30, 6, h - 38, 3); g.fill();
   g.strokeStyle = colors['now-line']; g.lineWidth = 1.5; g.stroke();
-  L.events.forEach((ev, i) => {
+  L.items.forEach((it, i) => {
     const x = playX + layout.xs[i] - song.x, end = playX + (i + 1 < layout.xs.length ? layout.xs[i + 1] : layout.total) - song.x;
-    if (end < 0 || x - 80 > w) return;
-    if (i && ev.line) { g.strokeStyle = colors['line-strong']; g.lineWidth = 1; g.beginPath(); g.moveTo(x - 28, 40); g.lineTo(x - 28, h - 14); g.stroke(); }
-    if (ev.section) { g.font = '600 11px system-ui, sans-serif'; g.fillStyle = colors.muted; g.fillText(ev.section.toUpperCase(), x, 14); }
+    if (end < -40 || x - 120 > w) return;
+    if (i && it.line) { g.strokeStyle = colors['line-strong']; g.lineWidth = 1; g.beginPath(); g.moveTo(x - 28, 40); g.lineTo(x - 28, h - 14); g.stroke(); }
+    const head = [it.section && it.section.toUpperCase(), it.memo].filter(Boolean).join('  ·  ');
+    if (head) { g.font = '600 12px system-ui, sans-serif'; g.fillStyle = it.memo ? colors.text : colors.muted; g.fillText(head, x, 14); }
     g.font = SONG_CHORD;
     g.fillStyle = i < cur ? colors.muted : i === cur ? colors['now-line'] : colors.accent;
-    g.fillText(ev.chord || '', x, 56);
-    if (ev.lyric) {
+    if (it.name) g.fillText(it.name, x, it.type === 'note' ? 52 : 56);
+    if (it.type === 'note') {
+      const from = x - it.gap * SONG_BEAT - (it.line ? 0 : 0), to = x + it.beats * SONG_BEAT;
+      g.strokeStyle = colors['line-strong']; g.lineWidth = 1;
+      for (const str of lanes) { g.beginPath(); g.moveTo(from - (it.line || it.bar ? 12 : 0), laneY(str)); g.lineTo(to, laneY(str)); g.stroke(); }
+      if (it.line) { g.font = '600 10px system-ui, sans-serif'; g.fillStyle = colors.muted; for (const str of lanes) g.fillText(str, from - 24, laneY(str)); }
+      if (it.bar) { g.beginPath(); g.moveTo(from - 12, laneY(lanes[0])); g.lineTo(from - 12, laneY(lanes[3])); g.stroke(); }
+      for (const n of it.notes) {
+        const label = String(n.f) + (n.h ? '°' : '');
+        g.font = `700 ${i === cur ? 16 : 14}px system-ui, sans-serif`;
+        const tw = g.measureText(label).width;
+        g.fillStyle = i === cur ? colors['now-bg'] : colors.belt; g.fillRect(x - 2, laneY(n.s) - 8, tw + 6, 16);
+        g.fillStyle = i < cur ? colors.muted : i === cur ? colors['now-text'] : colors.text;
+        g.fillText(label, x + 1, laneY(n.s) + 1);
+      }
+    } else if (it.lyric) {
       g.font = SONG_WORDS;
       g.fillStyle = i < cur ? colors.muted : colors.text;
-      g.fillText(ev.lyric, x, 104);
+      g.fillText(it.lyric, x, 104);
     }
   });
 }
 
-// The chord being played and the next few different ones, as diagrams.
+// The chord in force and the next few different ones, as diagrams, with the
+// latest note to yourself (strumming, picking) underneath.
 function drawSongBoard() {
-  const { g, w } = fit($('belt'));
+  const { g, w, h } = fit($('belt'));
   const L = lesson(), cur = Math.max(0, songIndex(songLayout($('chordBelt'))));
   g.textBaseline = 'middle'; g.textAlign = 'left';
-  const ev = L.events[cur];
+  let now = null, memo = '';
+  for (let i = 0; i <= cur && i < L.items.length; i++) { if (L.items[i].name) now = L.items[i]; if (L.items[i].memo) memo = L.items[i].memo; }
+  const shape = (it) => ({ notes: it.type === 'chord' ? it.notes : (CHORDS[it.name] ? songItems(readSheet(`[${it.name}]`))[0].notes : []) });
   g.font = '12px system-ui, sans-serif'; g.fillStyle = colors.muted; g.fillText('Now', 28, 20);
-  g.font = '600 34px ui-serif, Georgia, serif'; g.fillStyle = colors['now-line']; g.fillText(ev.chord || '', 28, 50);
-  diagram(g, ev, 40, 100, 96, 116, true);
+  if (now) {
+    g.font = '600 34px ui-serif, Georgia, serif'; g.fillStyle = colors['now-line']; g.fillText(now.name, 28, 50);
+    if (shape(now).notes.length) diagram(g, shape(now), 40, 96, 90, 104, true);
+  }
   // Coming up: each change of chord, not each repeat.
   const coming = [];
-  for (let i = cur + 1; i < L.events.length && coming.length < 5; i++) {
-    const last = coming.length ? coming[coming.length - 1] : ev;
-    if (L.events[i].chord !== last.chord) coming.push(L.events[i]);
+  for (let i = cur + 1; i < L.items.length && coming.length < 5; i++) {
+    const last = coming.length ? coming[coming.length - 1] : now;
+    if (L.items[i].name && (!last || L.items[i].name !== last.name)) coming.push(L.items[i]);
   }
   const x0 = 200, step = Math.max(92, Math.min(130, (w - x0 - 10) / Math.max(1, Math.min(5, coming.length))));
   g.font = '12px system-ui, sans-serif'; g.fillStyle = colors.muted;
@@ -775,48 +816,72 @@ function drawSongBoard() {
   coming.forEach((c, k) => {
     const x = x0 + k * step;
     if (x + 70 > w) return;
-    g.font = '600 20px ui-serif, Georgia, serif'; g.fillStyle = colors.text; g.fillText(c.chord || '', x, 50);
-    diagram(g, c, x + 8, 112, 60, 80, false);
+    g.font = '600 20px ui-serif, Georgia, serif'; g.fillStyle = colors.text; g.fillText(c.name, x, 50);
+    if (shape(c).notes.length) diagram(g, shape(c), x + 8, 106, 56, 72, false);
   });
+  if (memo) {
+    g.font = 'italic 15px ui-serif, Georgia, serif'; g.fillStyle = colors.text;
+    let text = memo;
+    while (text.length > 4 && g.measureText(text).width > w - 56) text = text.slice(0, -2);
+    g.fillText(text === memo ? text : text + '…', 28, h - 16);
+  }
 }
 
-// ---------- songs added by the user ----------
-let editing = null;
-function openSong(sng) {
-  const song = sng;
-  editing = song || null;
-  $('songTitle').value = song ? song.title : '';
-  $('songText').value = song ? song.text : '';
-  $('songDelete').hidden = !song;
+// ---------- editing songs ----------
+let editing = null, sheet = null;
+const cleanTitle = (t) => t.replace(/[^A-Za-z0-9 _\-',()&.!]/g, '').replace(/^[^A-Za-z0-9]+/, '').replace(/[. ]+$/, '').trim();
+
+function songView(arrange) {
+  $('arrange').hidden = !arrange; $('textView').hidden = arrange;
+  $('viewArrange').setAttribute('aria-pressed', String(arrange)); $('viewText').setAttribute('aria-pressed', String(!arrange));
+  if (arrange) sheet.load();
+}
+
+function openSong(sng, copyOf) {
+  editing = sng || null;
+  $('songTitle').value = sng ? sng.title : copyOf ? cleanTitle(copyOf.title.replace(/\(.*\)/, '')) : '';
+  $('songText').value = sng ? sng.text : copyOf ? copyOf.text : '';
+  $('songDelete').hidden = !sng;
   songPreview();
   $('songDlg').showModal();
+  songView(!!$('songText').value.trim());
 }
 
 function songPreview() {
-  const { events, unknown } = parseSong($('songText').value);
+  const items = songItems(readSheet($('songText').value));
+  const chords = items.filter((it) => it.type === 'chord' && it.name), notes = items.filter((it) => it.type === 'note');
+  const unknown = [...new Set(chords.filter((it) => !CHORDS[it.name]).map((it) => it.name))];
   $('songInfo').textContent = !$('songText').value.trim() ? '' :
-    `${events.length} chord${events.length === 1 ? '' : 's'} found.` + (unknown.length ? ` Not recognised, so left out: ${unknown.join(', ')}.` : '');
+    `${chords.length} chord${chords.length === 1 ? '' : 's'}` + (notes.length ? `, ${notes.length} melody note${notes.length === 1 ? '' : 's'}` : '') + '.'
+    + (unknown.length ? ` No shape for ${unknown.join(', ')}: shown by name only.` : '');
 }
 
-function storeSongs() {
-  localStorage.setItem('uke-songs', JSON.stringify(mySongs));
-  loadSongs(); fillLessons(); fillBars(); changed();
+async function refreshSongs(pick) {
+  await loadLocal();
+  if (pick) { settings.tab = 'songs'; settings.songLesson = pick; }
+  fillLessons(); fillBars(); changed();
 }
 
-function saveSong(e) {
-  const text = $('songText').value, beats = 4;
-  if (!parseSong(text, beats).events.length) { e.preventDefault(); $('songInfo').textContent = 'No chords found yet. Put chord names in brackets, like [C] or (Am).'; return; }
-  const song = { id: editing ? editing.id : `my-${Date.now()}`, title: $('songTitle').value.trim() || 'My song', beats, text };
-  mySongs = editing ? mySongs.map((x) => (x.id === song.id ? song : x)) : [...mySongs, song];
-  settings.tab = 'songs'; settings.songLesson = song.id;
-  storeSongs();
-}
-
-function deleteSong() {
-  if (!editing || !confirm(`Delete "${editing.title}" from this device?`)) return;
-  mySongs = mySongs.filter((x) => x.id !== editing.id);
+async function saveSong(e) {
+  e.preventDefault();
+  const title = cleanTitle($('songTitle').value) || 'My song', text = $('songText').value;
+  const say = (m) => { $('songInfo').textContent = m; };
+  if (!songItems(readSheet(text)).length) return say('Nothing to save yet. Type the words, with chord names in brackets like [C] or (Am).');
+  if ((!editing || editing.name !== title) && mySongs.some((x) => x.name.toLowerCase() === title.toLowerCase())) return say('There is already a song with that title. Choose another title.');
+  try {
+    const r = await songApi(title, 'PUT', text);
+    if (!r.ok) return say(`Could not save: ${await r.text() || r.status}`);
+    if (editing && editing.name !== title) await songApi(editing.name, 'DELETE');
+  } catch { return say('Could not save: the app on this computer is not answering. Is it still running?'); }
   $('songDlg').close();
-  storeSongs();
+  refreshSongs(`file:${title}`);
+}
+
+async function deleteSong() {
+  if (!editing || !confirm(`Remove "${editing.title}"? The file moves to the "deleted" folder inside my-songs.`)) return;
+  try { await songApi(editing.name, 'DELETE'); } catch { $('songInfo').textContent = 'Could not remove it: the app on this computer is not answering.'; return; }
+  $('songDlg').close();
+  refreshSongs();
 }
 
 function fillBars() {
@@ -831,7 +896,7 @@ function fillBars() {
 
 function changed(resetRun = true) {
   save();
-  if (resetRun) { run = null; loadPitches(); setStatus(lesson().note); song.x = 0; song.at = -1; song.playing = false; song.key = ''; }
+  if (resetRun) { run = null; loadPitches(); setStatus(lesson().note); song.x = 0; song.at = -1; song.playing = false; song.of = null; }
   $('speedOut').textContent = `${settings.speed}%`;
   syncButtons();
 }
@@ -863,8 +928,15 @@ function init() {
   for (const lv of ['simple', 'medium', 'hard']) {
     $('lv-' + lv).onclick = () => { settings.level = lv; settings.from = 1; settings.to = 999; fillBars(); changed(); };
   }
-  $('editSong').onclick = () => openSong(mySongs.find((x) => x.id === lesson().base));
+  $('editSong').onclick = () => { const mine = mySongs.find((x) => x.id === lesson().base); openSong(mine, mine ? null : lesson()); };
   $('songText').oninput = songPreview;
+  sheet = sheetEditor($('sheet'), $('songText'));
+  $('viewArrange').onclick = () => songView(true);
+  $('viewText').onclick = () => songView(false);
+  $('addNote').onclick = () => sheet.insert('note');
+  $('addTab').onclick = () => sheet.insert('tab');
+  $('addHeading').onclick = () => sheet.insert('heading');
+  $('chordNames').replaceChildren(...Object.keys(CHORDS).map((name) => new Option(name)));
   $('songPlay').onclick = async () => {
     if (!song.playing && settings.songSound) await ensureAudio();
     if (!song.playing && song.x >= songLayout($('chordBelt')).total) song.x = 0;
@@ -893,9 +965,15 @@ function init() {
     d.addEventListener('click', (e) => { if (e.target === d) d.close(); });   // click outside closes
   }
 
-  $('version').textContent = 'v18';
+  $('version').textContent = 'v19';
   changed();
   requestAnimationFrame(frame);
+  // The Songs tab appears only when this computer's songs folder answers.
+  loadLocal().then((ok) => {
+    if (!ok) return;
+    $('tabSongs').hidden = false;
+    if (wantedTab === 'songs') { settings.tab = 'songs'; fillLessons(); fillBars(); changed(); }
+  });
 }
 
 init();

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ukulele trainer</title>
-<link rel="stylesheet" href="style.css?v=18">
+<link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
 <main>
@@ -21,7 +21,7 @@
     <div class="seg tabs" role="group" aria-label="What to practise">
       <button id="tabMelody" type="button" aria-pressed="true">Melodies</button>
       <button id="tabChords" type="button" aria-pressed="false">Chords</button>
-      <button id="tabSongs" type="button" aria-pressed="false">Songs</button>
+      <button id="tabSongs" type="button" aria-pressed="false" hidden>Songs</button>
     </div>
     <label class="grow"><span id="lessonLabel">Lesson</span>
       <select id="lesson"></select>
@@ -51,14 +51,14 @@
   <section id="songBar" class="row transport" aria-label="Song controls" hidden>
     <button id="songPlay" type="button" class="primary">Start</button>
     <button id="songRestart" type="button">Back to the start</button>
-    <div class="seg" role="group" aria-label="Step through the chords">
-      <button id="songBack" type="button">Previous chord</button>
-      <button id="songNext" type="button">Next chord</button>
+    <div class="seg" role="group" aria-label="Step through the song">
+      <button id="songBack" type="button">Previous</button>
+      <button id="songNext" type="button">Next</button>
     </div>
     <label class="inline">Speed
       <input id="songSpeed" type="range" min="5" max="100" step="5" value="50">
     </label>
-    <label class="inline"><input id="songSound" type="checkbox"> Sound the chords</label>
+    <label class="inline"><input id="songSound" type="checkbox"> Play the sound</label>
   </section>
   <section id="transport" class="row transport" aria-label="Practice controls">
     <button id="startBtn" type="button" class="primary">Start</button>
@@ -132,24 +132,38 @@
     <div class="setting">
       <label for="songTitle">Title</label>
       <input id="songTitle" type="text" maxlength="60">
+      <div class="seg" role="group" aria-label="How to edit">
+        <button id="viewArrange" type="button" aria-pressed="false">Arrange</button>
+        <button id="viewText" type="button" aria-pressed="true">Text</button>
+      </div>
     </div>
-    <label for="songText" class="muted">Paste the chords and words. Chords go in brackets among the words, or on their own line above the words.</label>
-    <textarea id="songText" spellcheck="false" placeholder="[C]Words of the first [G7]line
+    <div id="arrange" hidden>
+      <div class="row tools">
+        <span class="muted">Add above the chosen line:</span>
+        <button id="addNote" type="button">Note</button>
+        <button id="addTab" type="button">Melody</button>
+        <button id="addHeading" type="button">Section</button>
+      </div>
+      <div id="sheet" class="sheet"></div>
+      <p class="muted">Tap a line to add a chord there. Drag a chord to move it; tap it to change or remove it. Melody is written as string and fret: A2 E0, C0+G2 for two together, :1 for a whole beat, r for a rest, | for a bar line.</p>
+    </div>
+    <div id="textView">
+      <label for="songText" class="muted">Paste or type the words. Chords go in brackets among the words, or on their own line above the words.</label>
+      <textarea id="songText" spellcheck="false" placeholder="# Verse
+&gt; Strum: D DU UDU
+[C]Words of the first [G7]line
 [F]words of the next [C]line
-
-or
-
-(C)             (G7)
-Words of the first line"></textarea>
+tab: A2 A3 E0:1 | C0+G2:2"></textarea>
+    </div>
     <p class="muted" id="songInfo"></p>
-    <p class="muted">Songs you add are kept in this browser on this device only.</p>
     <div class="row end">
       <button id="songDelete" type="button" hidden>Delete</button>
       <button type="submit" value="cancel">Cancel</button>
       <button id="songSave" type="submit" class="primary">Save</button>
     </div>
   </form>
+  <datalist id="chordNames"></datalist>
 </dialog>
-<script type="module" src="js/app.js?v=18"></script>
+<script type="module" src="js/app.js?v=19"></script>
 </body>
 </html>
