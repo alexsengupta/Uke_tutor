@@ -6,6 +6,7 @@
 //   A2+G1     two notes played together
 //   G12h      a harmonic: touch the string lightly over fret 12
 //   r:1       a rest of 1 beat
+//   [Am]A0    the chord shape to hold from this note on; [-] means let go
 // Strings are named A, E, C, G whichever way round the tab is drawn.
 // A bar lasts as long as its tokens add up to, so bars may differ in length.
 
@@ -37,15 +38,15 @@ const EXERCISES = [
   { id: 'apent', title: 'A minor pentatonic scale', bpm: 70, beatsPerBar: 4,
     bars: ['C0:1 C2:1 E0:1 E3:1', 'A0:1 A3:1 A5:1 A7:1', 'A7:1 A5:1 A3:1 A0:1', 'E3:1 E0:1 C2:1 C0:1'] },
   { id: 'picking', title: 'Picking pattern on A minor', bpm: 80, beatsPerBar: 4,
-    bars: ['G2 C0 E0 A0 G2 C0 E0 A0', 'G2 C0 E0 A0 E0 C0 G2:1'] },
+    bars: ['[Am]G2 C0 E0 A0 G2 C0 E0 A0', 'G2 C0 E0 A0 E0 C0 G2:1'] },
   { id: 'picking4', title: 'Picking across four chords', bpm: 80, beatsPerBar: 4,
-    bars: ['G0 C0 E0 A3 E0 C0 E0 A3', 'G2 C0 E0 A0 E0 C0 E0 A0', 'G2 C0 E1 A0 E1 C0 E1 A0', 'G0 C2 E3 A2 E3 C2 E3 A2'] },
+    bars: ['[C]G0 C0 E0 A3 E0 C0 E0 A3', '[Am]G2 C0 E0 A0 E0 C0 E0 A0', '[F]G2 C0 E1 A0 E1 C0 E1 A0', '[G]G0 C2 E3 A2 E3 C2 E3 A2'] },
   { id: 'pinches', title: 'Two notes together', bpm: 70, beatsPerBar: 4,
     bars: ['A0+G2:1 A2+G1:1 A3+G0:1 A0+G2:1', 'A0+G2 E0 A2+G1 E0 A3+G0 E0 A0+G2:1'] },
   { id: 'thirds', title: 'Pairs of notes up the neck', bpm: 60, beatsPerBar: 4,
     bars: ['A2+E3:1 A3+E5:1 A5+E7:1 A7+E8:1', 'A10+E12:2 A7+E8:2', 'A7+E8:1 A5+E7:1 A3+E5:1 A2+E3:1'] },
   { id: 'chords', title: 'Three and four notes together', bpm: 60, beatsPerBar: 4,
-    bars: ['A3+E0+C0:2 A3+E0+C0+G0:2', 'A0+E0+C0:2 A0+E0+C0+G2:2', 'A0+E1+C0:2 A0+E1+C0+G2:2', 'A2+E3+C2:2 A2+E3+C2+G0:2'] },
+    bars: ['[C]A3+E0+C0:2 A3+E0+C0+G0:2', '[Am]A0+E0+C0:2 A0+E0+C0+G2:2', '[F]A0+E1+C0:2 A0+E1+C0+G2:2', '[G]A2+E3+C2:2 A2+E3+C2+G0:2'] },
   { id: 'harmonics', title: 'Harmonics at frets 12 and 7', bpm: 60, beatsPerBar: 4,
     bars: ['G12h:2 C12h:2', 'E12h:2 A12h:2', 'G7h:2 C7h:2', 'E7h:2 A7h:2'] },
 ];
@@ -57,51 +58,51 @@ const EXERCISES = [
 const AM = 'A0+E0+C0+G2', GC = 'A2+E3+C2+G0', AM7 = 'A3+E0+C0+G2', D = 'A0+E2+C2+G2', DS = 'A0+E0+C2+G0';
 const EM = 'A7+E7+C7+G0', D5 = 'A5+E5+C6+G0', C3 = 'A3+E3+C4+G0', DSUS4 = 'A0+E3+C2+G2';
 const X = 'A5+E3+C0+G0', Y = 'A5+E2+C0+G0', GB = 'A2+E3+C2+G4', GM = 'A2+E2+C2+G4', FM7 = 'A0+E0+C5+G5';
-const s1 = 'G2 C0 E0 A0 A2+G1 E0 C0 A2';
-const s2 = 'A3+G0 E0 C0 A3 A0+G2 E2 C2 A0';
-const s3 = 'A0+G2 E1 C0 E1:1 A0 E1 C0';
-const s4 = `${GC} ${AM} ${AM}:1.5 A0 A3 A2`;
-const s10 = 'A0+G2 E1 C0 A0 A2:.25 A3:.25 G2 A0 A2';
-const s25 = `${AM7} ${AM7}:.25 ${AM7}:.25 ${AM7} ${AM7} r ${AM} r ${DS}`;
-const s26 = `r ${D} ${D}:1 ${D} ${D} ${D} ${D}`;
-const s27 = `${AM7} ${AM7}:.25 ${AM7}:.25 ${AM7} ${AM7} r ${AM} r ${EM}`;
-const s33 = 'A3 C0 E0 A3 A2 C2 E3 A2';
-const s34 = 'A2:.25 A3:.25 A0 C0 E0 A0 E0 A0 A2';
-const s35 = `A3 C0 E0 A3 A2 C2 E3 A0+E1+C0+G2`;
-const s36 = `r ${AM}:2.5 A0 A2`;
-const s44 = `${DSUS4}:1.5 ${DS}:.25 ${D}:.25 ${DSUS4}:1.5 ${DS}:.25 ${D}:.25`;
+const s1 = '[Am]G2 C0 E0 A0 [-]A2+G1 E0 C0 A2';
+const s2 = '[C]A3+G0 E0 C0 A3 [D]A0+G2 E2 C2 A0';
+const s3 = '[F]A0+G2 E1 C0 E1:1 A0 E1 C0';
+const s4 = `[G]${GC} [Am]${AM} ${AM}:1.5 [-]A0 A3 A2`;
+const s10 = '[F]A0+G2 E1 C0 A0 [-]A2:.25 A3:.25 G2 A0 A2';
+const s25 = `[Am7]${AM7} ${AM7}:.25 ${AM7}:.25 ${AM7} ${AM7} r [Am]${AM} r [Dsus2]${DS}`;
+const s26 = `r [D]${D} ${D}:1 ${D} ${D} ${D} ${D}`;
+const s27 = `[Am7]${AM7} ${AM7}:.25 ${AM7}:.25 ${AM7} ${AM7} r [Am]${AM} r [Em]${EM}`;
+const s33 = '[C]A3 C0 E0 A3 [G]A2 C2 E3 A2';
+const s34 = '[-]A2:.25 A3:.25 [Am]A0 C0 E0 A0 E0 A0 [-]A2';
+const s35 = `[C]A3 C0 E0 A3 [G]A2 C2 E3 [F]A0+E1+C0+G2`;
+const s36 = `r [Am]${AM}:2.5 [-]A0 A2`;
+const s44 = `[Dsus4]${DSUS4}:1.5 [Dsus2]${DS}:.25 [D]${D}:.25 [Dsus4]${DSUS4}:1.5 [Dsus2]${DS}:.25 [D]${D}:.25`;
 const STAIRWAY = [
   s1, s2, s3, s4,
-  s1, s2, s3, `${GC} ${AM} ${AM}:2 A0 A2`,
-  s2, s10, 'A3+G0 E0 C0 A3 A2+G0 E3 C2 A2', 'A2+G2:.25 A3:.25 A2+E2+C2+G2 A2+E2+C2+G2:2 A0 A2',
-  s2, s10, 'C0 E0 G0 A3 C2 E2 G2 A5', `${FM7} ${FM7} ${FM7}:2 r:1`,
+  s1, s2, s3, `[G]${GC} [Am]${AM} ${AM}:2 [-]A0 A2`,
+  s2, s10, '[C]A3+G0 E0 C0 A3 [G]A2+G0 E3 C2 A2', '[-]A2+G2:.25 A3:.25 A2+E2+C2+G2 A2+E2+C2+G2:2 A0 A2',
+  s2, s10, '[C]C0 E0 G0 A3 [-]C2 E2 G2 A5', `[Fmaj7]${FM7} ${FM7} ${FM7}:2 r:1`,
   s1, s2, s3, s4,
-  'G2 C0 E0 A0 A2+G1:.25 E0:.25 C0:.25 E0:.25 A2:.25 E0:.25 C0:.25 G1:.25',
-  'G0 C0:.25 E0:.25 A3:.25 E0:.25 C0:.25 G0:.25 G2:.25 C2:.25 E2:.25 A0:.25 E2:.25 C2:.25 G2:.25 C2:.25',
-  'C5:.25 E5:.25 G5:.25 A7 G5:.25 E5:.25 C5:.25 E5:.25 G5:.25 A7 G5:.25 E5:.25 C5:.25 E5:.25',
-  `${GC} ${AM} ${AM}:2 ${GB}:1`,
-  s25, s26, s27, `r ${D5} r ${C3} r ${D5}:1.5`,
-  s25, s26, s27, `r ${D5} r ${C3} r ${D5} A0 A2`,
+  '[Am]G2 C0 E0 A0 [-]A2+G1:.25 E0:.25 C0:.25 E0:.25 A2:.25 E0:.25 C0:.25 G1:.25',
+  '[C]G0 C0:.25 E0:.25 A3:.25 E0:.25 C0:.25 G0:.25 [D]G2:.25 C2:.25 E2:.25 A0:.25 E2:.25 C2:.25 G2:.25 C2:.25',
+  '[Fmaj7]C5:.25 E5:.25 G5:.25 A7 G5:.25 E5:.25 C5:.25 E5:.25 G5:.25 A7 G5:.25 E5:.25 C5:.25 E5:.25',
+  `[G]${GC} [Am]${AM} ${AM}:2 [G/B]${GB}:1`,
+  s25, s26, s27, `r [D]${D5} r [C]${C3} r [D]${D5}:1.5`,
+  s25, s26, s27, `r [D]${D5} r [C]${C3} r [D]${D5} [-]A0 A2`,
   s33, s34, s35, s36,
   s33, s34, s35, s36,
-  'G0 E0 E3 A3 A2 C2 E3 A2', `${D}:3 r ${DS}:.25 ${D}:.25`,
-  s44, `${DSUS4}:1 ${DSUS4}:1 ${D}:1`, `${X}:1 ${X} ${Y} ${Y} ${Y} ${X}:1`, `${X}:1 ${X} ${Y} ${Y} ${Y} ${X} ${X} ${DS} ${D}`,
-  s44, `${DSUS4}:1 ${DSUS4}:1 ${D}:1 ${X}`, `r ${Y} ${Y} ${Y} ${Y} ${X}:1.5`, `${GB}:1 ${GB}:1 ${GM} ${GM} ${GM}:1`,
+  '[C]G0 E0 E3 A3 [G]A2 C2 E3 A2', `[D]${D}:3 r [Dsus2]${DS}:.25 [D]${D}:.25`,
+  s44, `[Dsus4]${DSUS4}:1 ${DSUS4}:1 [D]${D}:1`, `[Cadd9]${X}:1 ${X} ${Y} ${Y} ${Y} ${X}:1`, `${X}:1 ${X} ${Y} ${Y} ${Y} ${X} ${X} [Dsus2]${DS} [D]${D}`,
+  s44, `[Dsus4]${DSUS4}:1 ${DSUS4}:1 [D]${D}:1 [Cadd9]${X}`, `r ${Y} ${Y} ${Y} ${Y} ${X}:1.5`, `[G/B]${GB}:1 ${GB}:1 [Gmaj7/B]${GM} ${GM} ${GM}:1`,
 ];
 
 // ---------- Für Elise (from the tab image; rhythm from the piece) ----------
 // Counted in quavers: three to a bar, the default token is a semiquaver.
 const EAm = 'A0+E0+C0+G2', EE = 'A2+E0+C2+G1';
-const e1 = 'A7 A6 A7 A2 A5 A3';
-const e2 = `${EAm}:1.5 C0 E0 A0`;
-const e3 = `${EE}:1.5 E0 G1 A2`;
-const e4 = 'A3+E0+C0+G2:1.5 E0 A7 A6';
-const e7 = `${EE}:1.5 E0 A3 A2`;
-const eToB = `${EAm}:1.5 A2 A3 A5`;
+const e1 = '[-]A7 A6 A7 A2 A5 A3';
+const e2 = `[Am]${EAm}:1.5 C0 E0 A0`;
+const e3 = `[E7]${EE}:1.5 E0 G1 A2`;
+const e4 = '[Am]A3+E0+C0+G2:1.5 E0 [-]A7 A6';
+const e7 = `[E7]${EE}:1.5 E0 A3 A2`;
+const eToB = `[Am]${EAm}:1.5 [-]A2 A3 A5`;
 const ELISE_A = ['r:2 A7 A6', e1, e2, e3, e4, e1, e2, e7];
-const ELISE_B = ['A7+E0+C0+G0:1.5 G0 A8 A7', 'A5+E7+C7+G0:1.5 C5 A7 A5', 'A3+E0+C0+G2:1.5 E0 A5 A3', `${EE}:3`,
-  'E0 E0 A7 E0 A7 A6', 'A7 A6 A7 A6 A7 A6', e1, e2, e3, e4, e1, e2, e7];
-const ELISE = [...ELISE_A, `${EAm}:2 A7 A6`, ...ELISE_A.slice(1), eToB, ...ELISE_B, eToB, ...ELISE_B, `${EAm}:3`];
+const ELISE_B = ['[C]A7+E0+C0+G0:1.5 G0 A8 A7', '[G]A5+E7+C7+G0:1.5 C5 A7 A5', '[Am]A3+E0+C0+G2:1.5 E0 A5 A3', `[E7]${EE}:3`,
+  '[-]E0 E0 A7 E0 A7 A6', 'A7 A6 A7 A6 A7 A6', e1, e2, e3, e4, e1, e2, e7];
+const ELISE = [...ELISE_A, `[Am]${EAm}:2 [-]A7 A6`, ...ELISE_A.slice(1), eToB, ...ELISE_B, eToB, ...ELISE_B, `[Am]${EAm}:3`];
 
 // ---------- Clair de lune (from the tab image) ----------
 // The tab shows no note lengths, so timing here is estimated from the spacing
@@ -154,7 +155,11 @@ const PIECES = [
 function parseBar(text, t0, barNumber) {
   const events = [];
   let t = t0;
-  for (const token of text.trim().split(/\s+/)) {
+  for (let token of text.trim().split(/\s+/)) {
+    // A leading [Am] names the chord shape to hold from here; [-] lets go.
+    let chord;
+    const tag = /^\[([^\]]+)\](.*)$/.exec(token);
+    if (tag) { chord = tag[1]; token = tag[2]; }
     const [body, durText] = token.split(':');
     const dur = durText ? parseFloat(durText) : 0.5;
     if (body !== 'r') {
@@ -163,7 +168,7 @@ function parseBar(text, t0, barNumber) {
         if (!m) throw new Error(`Bad note "${n}" in bar "${text}"`);
         return { s: m[1], f: parseInt(m[2], 10), ...(m[3] ? { h: true } : {}) };
       });
-      events.push({ t, dur, notes, bar: barNumber });
+      events.push({ t, dur, notes, bar: barNumber, ...(chord ? { chord } : {}) });
     }
     t += dur;
   }
@@ -178,6 +183,26 @@ function build({ id, group, title, bpm, beatsPerBar, bars, firstBar = 1, note = 
     events.push(...r.events);
     barStarts.push(Math.round(r.end * 1000) / 1000);
   });
+  // hold: the chord shape in force at each note, carried on from where it was named.
+  let hold = null;
+  for (const e of events) {
+    if (e.chord) hold = e.chord === '-' ? null : e.chord;
+    if (e.chord === '-') delete e.chord;
+    e.hold = hold;
+  }
+  // shape: where the fingers go for that chord, taken from the notes played
+  // while it is held (the first fret used on each string; open strings left out).
+  for (let i = 0; i < events.length;) {
+    let j = i;
+    while (j < events.length && (j === i || !events[j].chord) && events[j].hold === events[i].hold) j++;
+    if (events[i].hold) {
+      const first = {};
+      for (const e of events.slice(i, j)) for (const n of e.notes) if (!(n.s in first)) first[n.s] = n.f;
+      const shape = Object.entries(first).filter(([, f]) => f > 0).map(([str, f]) => ({ s: str, f }));
+      for (const e of events.slice(i, j)) e.shape = shape;
+    }
+    i = j;
+  }
   return { id, group, title, bpm, beatsPerBar, barCount: bars.length, barStarts, firstBar, events, note };
 }
 
@@ -193,3 +218,4 @@ export const LESSONS = [
 
 // How many semitones above the open string a note sounds.
 export const semitones = (n) => (n.h ? ({ 12: 12, 7: 19, 5: 24 })[n.f] ?? n.f : n.f);
+

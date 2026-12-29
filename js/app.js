@@ -1,6 +1,6 @@
-import { LESSONS, semitones } from './songs.js?v=12';
-import { Listener, detectFundamental } from './detect.js?v=12';
-import { pluckWave } from './synth.js?v=12';
+import { LESSONS, semitones } from './songs.js?v=13';
+import { Listener, detectFundamental } from './detect.js?v=13';
+import { pluckWave } from './synth.js?v=13';
 
 const $ = (id) => document.getElementById(id);
 const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
@@ -288,7 +288,7 @@ function drawBelt() {
   const { g, w, h } = fit($('belt'));
   const v = view(), order = laneOrder();
   const gutter = 46, playX = Math.max(gutter + 70, Math.round(w * 0.3));
-  const laneY = (s) => 58 + order.indexOf(s) * 48;
+  const laneY = (s) => 66 + order.indexOf(s) * 46;
   const xOf = (t) => playX + (t - v.pos) * PX_PER_BEAT;
   g.textBaseline = 'middle';
 
@@ -334,11 +334,17 @@ function drawBelt() {
       g.font = `600 ${n.h ? 13 : 15}px system-ui, sans-serif`;
       g.fillText(label(n), x, y + 1);
     }
+    if (ev.chord) {   // the chord shape to hold from here on
+      g.font = '700 14px system-ui, sans-serif'; g.textAlign = 'left';
+      g.fillStyle = kind === 'next' || kind === 'now' ? colors['now-line'] : colors['done-text'];
+      g.fillText(ev.chord, x - BAR_HALF + 2, 40);
+    }
     const off = v.offsets[i];
     const note = st === 'miss' ? 'Missed' : (off !== null && off !== undefined && Math.abs(off) > 0.07 && Math.abs(off) > 0.5 * HIT_BEATS / v.bps) ? (off > 0 ? 'Late' : 'Early') : '';
     if (note) {
       g.font = '12px system-ui, sans-serif'; g.fillStyle = colors[kind + '-line'];
-      g.fillText(note, x, Math.min(...ev.notes.map((n) => laneY(n.s))) - 25);
+      g.textAlign = 'center';
+      g.fillText(note, x, Math.max(...ev.notes.map((n) => laneY(n.s))) + 24);
     }
   });
 
@@ -415,6 +421,13 @@ function drawFretboard() {
   };
   if (v.done) return;
   const first = v.events[v.idx];
+  // The chord shape in force: outlined, so the fingers can settle before the notes arrive.
+  const held = v.demo ? v.events.find((e) => v.pos - e.t <= HIT_BEATS) : first;
+  if (held && held.shape) {
+    g.strokeStyle = colors.dot; g.lineWidth = 2; g.globalAlpha = 0.75;
+    for (const n of held.shape) { g.beginPath(); g.arc(nutX + (n.f - 0.5) * fw, sy(n.s), 13, 0, Math.PI * 2); g.stroke(); }
+    g.globalAlpha = 1;
+  }
   const shown = v.events.filter((e, i) => (v.demo ? v.pos - e.t <= HIT_BEATS : i >= v.idx) &&
     (e === first || e.t - v.pos <= LEAD));
   // Furthest first, so the note to play now is drawn on top.
@@ -541,7 +554,7 @@ function init() {
     d.addEventListener('click', (e) => { if (e.target === d) d.close(); });   // click outside closes
   }
 
-  $('version').textContent = 'v12';
+  $('version').textContent = 'v13';
   changed();
   requestAnimationFrame(frame);
 }
