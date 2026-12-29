@@ -37,18 +37,19 @@ function render(events, gap, shift = 0, lowG = false) {
   return { out, lead };
 }
 
-function follow(events, signal, lowG = false, gap = 0.6) {
+function follow(events, signal, lowG = false, gap = 0.6, strict = false) {
   let notBefore = -Infinity;
   const L = new Listener(SR, SIZE);
   const freqs = [];
   const exp = (ev, before) => ev.notes.map((n) => {
     const m = midi(n, lowG), f = midiToFreq(m);
-    return { freqs: [f, 2 * f], repeat: before.some((e) => e.notes.some((p) => midi(p, lowG) === m)) };
+    const rep = before.some((e) => e.notes.some((p) => midi(p, lowG) === m));
+    return { freqs: [f, 2 * f], repeat: rep, must: strict && before.length > 0 && !rep };
   });
   const all = events.map((ev, i) => exp(ev, events.slice(Math.max(0, i - 1), i)));
   all.flat().forEach((e) => freqs.push(...e.freqs));
   L.setPitches(freqs);
-  const expected = all.map((ev) => ev.map((e) => ({ idx: e.freqs.map((f) => L.indexOf(f)), repeat: e.repeat })));
+  const expected = all.map((ev) => ev.map((e) => ({ idx: e.freqs.map((f) => L.indexOf(f)), repeat: e.repeat, must: e.must })));
   const accepted = [];
   let idx = 0;
   for (let end = SIZE + 1; end <= signal.length; end += HOP) {
@@ -70,9 +71,10 @@ const check = (name, ok, detail = '') => {
 for (const lowG of [false, true]) {
   // Whole pieces repeat their parts, so the parts alone are tested.
   for (const lesson of LESSONS.filter((l) => l.group === 'Exercises' || l.id.includes('-'))) {
+    const strict = lesson.kind === 'chords';
     for (const gap of [0.6, 0.33]) {
       const { out, lead } = render(lesson.events, gap, 0, lowG);
-      const acc = follow(lesson.events, out, lowG, gap);
+      const acc = follow(lesson.events, out, lowG, gap, strict);
       const n = lesson.events.length;
       if (acc.length !== n || process.env.V) console.log(acc.map((a, k) => `${k}:${((a.onset - lead - k * gap) * 1000).toFixed(0)}`).join(" "));
       const worst = Math.max(...acc.map((a, k) => Math.abs(a.onset - (lead + k * gap))));
@@ -101,6 +103,19 @@ for (const shift of [1, -1, 2]) {
   check('chord, every string one fret high: not accepted', play('A3 E2 C3 G1') === 1);
   const retry = follow(want, render([first, { notes: N('A2 G0') }, { notes: N('A2 E1 C2 G0') }, { notes: N('A2 E1 C2 G0') }], 1.0).out, false, 1.0);
   check('chord fumbled, then strummed again: accepted on the second try', retry.length === 2 && retry[1].onset > 2.4 && retry[1].onset < 2.6, retry.map((r) => r.onset.toFixed(2)).join(' '));
+}
+
+// Chords tab: a change only counts if the new chord is really the one played.
+{
+  const by = (id) => LESSONS.find((l) => l.id === id).events;
+  const ch = (name) => by('chords-C-Am-F-G').concat(by('chords-G-Em-C-D'), by('chords-Dm-G7-C-C'), by('chords-F-Bb-C7-F')).find((e) => e.chord === name);
+  for (const [want, played] of [['C Am', 'C C'], ['Am C', 'Am Am'], ['Am F', 'Am Am'], ['F G', 'F F'], ['C F', 'C Am'], ['Dm G7', 'Dm Dm'], ['G Em', 'G G']]) {
+    for (const lowG of [false, true]) {
+      const w = want.split(' ').map(ch), p = played.split(' ').map(ch);
+      const n = follow(w, render(p, 1.2, 0, lowG).out, lowG, 1.2, true).length;
+      check(`chords ${want}, played ${played}${lowG ? ' (low G)' : ''}: change not accepted`, n === 1, `${n} accepted`);
+    }
+  }
 }
 
 for (const m of [55, 60, 64, 67, 69, 81]) {

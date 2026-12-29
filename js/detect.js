@@ -152,7 +152,7 @@ export class Listener {
     this.t = t;
   }
 
-  // expected: [{ idx: [pitch indexes, any of which counts], repeat: bool }]
+  // expected: [{ idx: [pitch indexes, any of which counts], repeat: bool, must: bool }]
   // `repeat` marks a pitch that was also in the previous event, where the
   // string may still be ringing and no rise can be demanded.
   // `notBefore`: plucks earlier than this time cannot count (used to stop one
@@ -183,7 +183,11 @@ export class Listener {
         const quiet = 0.6 * thr;
         const there = expected.filter((e) => e.idx.some((i) => this.cur[i] > quiet && clear[i])).length;
         const stuck = t - this.lastAccept > 1.5;
-        ok = there >= expected.length - 1 && (stuck || expected.some(fresh));
+        // `must` marks the notes that tell this chord from the one before it
+        // (the A in A minor after C). Those have to be there in their own
+        // right, not as an overtone of another string.
+        const told = expected.every((e) => !e.must || (this.cur[e.idx[0]] > quiet && clear[e.idx[0]]));
+        ok = told && there >= expected.length - 1 && (stuck || expected.some(fresh));
       }
       if (ok) return { onsetTime: p.time };
     }

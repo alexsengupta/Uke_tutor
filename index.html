@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ukulele trainer</title>
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=14">
 </head>
 <body>
 <main>
@@ -18,7 +18,11 @@
   </header>
 
   <section class="picker" aria-label="Lesson">
-    <label class="grow">Lesson
+    <div class="seg tabs" role="group" aria-label="What to practise">
+      <button id="tabMelody" type="button" aria-pressed="true">Melodies</button>
+      <button id="tabChords" type="button" aria-pressed="false">Chords</button>
+    </div>
+    <label class="grow"><span id="lessonLabel">Lesson</span>
       <select id="lesson"></select>
     </label>
     <label>From bar
@@ -53,7 +57,7 @@
   <div class="legend row">
     <span><i class="sw hit"></i>Played</span>
     <span><i class="sw miss"></i>Missed</span>
-    <span><i class="sw now"></i>Play now</span>
+    <span><i class="sw now"></i><span id="legendNow">Play now</span></span>
     <span><i class="sw next"></i>Coming up</span>
     <span class="push" id="version">old code – reload</span>
   </div>
@@ -100,6 +104,6 @@
     <button type="submit" class="primary">Done</button>
   </form>
 </dialog>
-<script type="module" src="js/app.js?v=13"></script>
+<script type="module" src="js/app.js?v=14"></script>
 </body>
 </html>

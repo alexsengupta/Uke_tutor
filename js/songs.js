@@ -152,6 +152,22 @@ const PIECES = [
     parts: [['Opening', 1, 8], ['Theme returns', 9, 14], ['Chords', 15, 20], ['Ending', 21, 26]] },
 ];
 
+// ---------- chord progressions (the Chords tab) ----------
+// Frets on the G, C, E and A strings, in that order.
+export const CHORDS = {
+  C: '0003', Am: '2000', F: '2010', G: '0232', G7: '0212', D: '2220', Dm: '2210', Em: '0432', E7: '1202',
+  A: '2100', A7: '0100', C7: '0001', D7: '2223', Bb: '3211',
+};
+// One strum of a chord, lasting a whole bar.
+const strum = (name) => `[${name}]${[...CHORDS[name]].map((f, i) => 'GCEA'[i] + f).join('+')}:4`;
+const PROGRESSIONS = [
+  ['Two-chord changes', 'C Am C Am'], ['Two-chord changes', 'C F C F'], ['Two-chord changes', 'F G7 F G7'],
+  ['Two-chord changes', 'G C G C'], ['Two-chord changes', 'Am F Am F'], ['Two-chord changes', 'Dm G7 Dm G7'],
+  ['Progressions', 'C Am F G'], ['Progressions', 'C G Am F'], ['Progressions', 'Am F C G'], ['Progressions', 'C F G7 C'],
+  ['Progressions', 'G Em C D'], ['Progressions', 'Dm G7 C C'], ['Progressions', 'F Bb C7 F'],
+  ['Progressions', 'A7 A7 A7 A7 D7 D7 A7 A7 E7 D7 A7 E7', '12-bar blues in A'],
+];
+
 function parseBar(text, t0, barNumber) {
   const events = [];
   let t = t0;
@@ -175,7 +191,7 @@ function parseBar(text, t0, barNumber) {
   return { events, end: t };
 }
 
-function build({ id, group, title, bpm, beatsPerBar, bars, firstBar = 1, note = '' }) {
+function build({ id, group, title, bpm, beatsPerBar, bars, firstBar = 1, note = '', kind = 'melody' }) {
   const barStarts = [0];
   const events = [];
   bars.forEach((b, i) => {
@@ -203,7 +219,7 @@ function build({ id, group, title, bpm, beatsPerBar, bars, firstBar = 1, note = 
     }
     i = j;
   }
-  return { id, group, title, bpm, beatsPerBar, barCount: bars.length, barStarts, firstBar, events, note };
+  return { id, group, title, bpm, beatsPerBar, barCount: bars.length, barStarts, firstBar, events, note, kind };
 }
 
 export const LESSONS = [
@@ -214,6 +230,10 @@ export const LESSONS = [
     })),
     build({ ...p, title: `${p.group} · Whole piece` }),
   ]),
+  ...PROGRESSIONS.map(([group, names, title]) => build({
+    id: `chords-${names.replace(/\s+/g, '-')}`, group, title: title || names.split(/\s+/).join(' – '), kind: 'chords',
+    bpm: 120, beatsPerBar: 4, bars: names.split(/\s+/).map(strum),
+  })),
 ];
 
 // How many semitones above the open string a note sounds.
