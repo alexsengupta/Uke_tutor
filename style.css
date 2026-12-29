@@ -6,6 +6,7 @@
   --line: #e4dbcc;
   --line-strong: #b9ad9b;
   --accent: #e8910c;
+  --belt: #f1e8d8;
   --wood: #6a4630; --wood-dark: #4b2f20; --fret: #cfc6b4; --string: #f1e9d6; --inlay: rgba(255, 248, 230, 0.22);
   --dot: #fffaf0; --dot-text: #2b2520;
   --hit-bg: #e4f1d8; --hit-line: #3f7a14; --hit-text: #27500a;
@@ -24,6 +25,7 @@
     --line: #37302a;
     --line-strong: #62574b;
     --accent: #f2a531;
+    --belt: #2b2520;
     --wood: #5a3b28; --wood-dark: #3c261a; --fret: #a79d8a; --string: #e6dcc6; --inlay: rgba(255, 248, 230, 0.16);
     --dot: #fffaf0; --dot-text: #2b2520;
     --hit-bg: #2a4a12; --hit-line: #9ccc5f; --hit-text: #e8f4da;
@@ -115,5 +117,8 @@ dialog::backdrop { background: rgba(30, 20, 10, 0.45); }
 .level { flex: 1; height: 8px; background: var(--next-bg); border-radius: 4px; overflow: hidden; }
 .level > div { height: 100%; width: 0; background: var(--hit-line); }
 .picker { align-items: flex-end; }
-#chordBelt { height: 100px; }
+#chordBelt { height: 116px; }
 [hidden] { display: none !important; }
+dialog.wide { width: min(640px, calc(100vw - 32px)); }
+input[type="text"] { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line-strong); border-radius: 10px; padding: 6px 10px; min-height: 36px; flex: 1; min-width: 180px; }
+textarea { width: 100%; height: 220px; margin-top: 6px; font: 13px/1.45 ui-monospace, Menlo, monospace; color: var(--text); background: var(--card); border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px; resize: vertical; }

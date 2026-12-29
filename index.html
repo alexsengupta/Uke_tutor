@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ukulele trainer</title>
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
 <main>
@@ -25,6 +25,7 @@
     <label class="grow"><span id="lessonLabel">Lesson</span>
       <select id="lesson"></select>
     </label>
+    <button id="editSong" type="button" hidden>Edit song</button>
     <div id="levels" class="seg" role="group" aria-label="Level" hidden>
       <button id="lv-simple" type="button" aria-pressed="true">Simple</button>
       <button id="lv-medium" type="button" aria-pressed="false">Medium</button>
@@ -110,6 +111,34 @@
     <button type="submit" class="primary">Done</button>
   </form>
 </dialog>
-<script type="module" src="js/app.js?v=15"></script>
+<dialog id="songDlg" aria-labelledby="songTitleH" class="wide">
+  <form method="dialog">
+    <h2 id="songTitleH">Your song</h2>
+    <div class="setting">
+      <label for="songTitle">Title</label>
+      <input id="songTitle" type="text" maxlength="60">
+    </div>
+    <div class="setting">
+      <label for="songBeats">Beats for each chord</label>
+      <input id="songBeats" type="number" min="1" max="16" step="0.5" value="4">
+    </div>
+    <label for="songText" class="muted">Paste the chords and words. Chords go in brackets among the words, or on their own line above the words.</label>
+    <textarea id="songText" spellcheck="false" placeholder="[C]Words of the first [G7]line
+[F]words of the next [C]line
+
+or
+
+(C)             (G7)
+Words of the first line"></textarea>
+    <p class="muted" id="songInfo"></p>
+    <p class="muted">Songs you add are kept in this browser on this device only. Write [C:2] to give one chord 2 beats.</p>
+    <div class="row end">
+      <button id="songDelete" type="button" hidden>Delete</button>
+      <button type="submit" value="cancel">Cancel</button>
+      <button id="songSave" type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+<script type="module" src="js/app.js?v=16"></script>
 </body>
 </html>

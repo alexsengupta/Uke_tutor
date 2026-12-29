@@ -1,6 +1,6 @@
-import { LESSONS, semitones } from './songs.js?v=15';
-import { Listener, detectFundamental } from './detect.js?v=15';
-import { pluckWave } from './synth.js?v=15';
+import { LESSONS, SONGS, songLesson, parseSong, semitones } from './songs.js?v=16';
+import { Listener, detectFundamental } from './detect.js?v=16';
+import { pluckWave } from './synth.js?v=16';
 
 const $ = (id) => document.getElementById(id);
 const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
@@ -11,7 +11,9 @@ const PX_PER_BEAT = 116;
 const BAR_HALF = 17;           // half the width of a note bar, px
 const BOX_HALF = 10;           // half the width of the "Play now" box, px
 // A note counts while its bar overlaps the box: this far (in beats) either side of its beat.
-const HIT_BEATS = (BAR_HALF + BOX_HALF) / PX_PER_BEAT;
+// The chord belt is drawn at a smaller scale, so more of what is coming shows.
+const pxPerBeat = (L) => (L.kind === 'chords' ? 64 : PX_PER_BEAT);
+const hitBeats = (L) => (BAR_HALF + BOX_HALF) / pxPerBeat(L);
 
 // ---------- settings ----------
 const settings = Object.assign(
@@ -26,7 +28,13 @@ const midiToFreq = (m) => settings.a4 * Math.pow(2, (m - 69) / 12);
 // The two tabs each remember their own lesson.
 const lessonKey = () => (settings.tab === 'chords' ? 'chordLesson' : 'lesson');
 // On the Chords tab every progression comes in three levels; the picker lists one level's worth.
-const tabLessons = () => LESSONS.filter((l) => l.kind === settings.tab && (!l.level || l.level === settings.level));
+// Songs the user has added on this device (chords and words as pasted text).
+let mySongs = JSON.parse(localStorage.getItem('uke-songs') || '[]');
+let myLessons = [];
+const loadSongs = () => { myLessons = mySongs.map((sng) => ({ ...songLesson(sng), mine: true })); };
+loadSongs();
+const allLessons = () => [...LESSONS, ...SONGS, ...myLessons];
+const tabLessons = () => allLessons().filter((l) => l.kind === settings.tab && (!l.level || l.level === settings.level));
 const lesson = () => tabLessons().find((l) => l.base === settings[lessonKey()]) || tabLessons()[0];
 const midiOf = (n) => ({ A: 69, E: 64, C: 60, G: settings.lowG ? 55 : 67 })[n.s] + semitones(n);
 const laneOrder = () => (settings.gTop ? ['G', 'C', 'E', 'A'] : ['A', 'E', 'C', 'G']);
@@ -221,7 +229,7 @@ function step() {
       const due = r.t0 + ev.t / r.bps;
       const heard = listener.check(expected[r.idx], r.notBefore);
       const offset = heard ? heard.onsetTime - LATENCY - due : 0;
-      const win = HIT_BEATS / r.bps;
+      const win = hitBeats(r.L) / r.bps;
       if (heard && Math.abs(offset) <= win) accept(r.idx, heard.onsetTime, offset);
       else if (now > due + LATENCY + win + 0.06) { r.status[r.idx] = 'miss'; r.idx++; }
     } else if (ev && r.pos >= ev.t) {
@@ -232,7 +240,7 @@ function step() {
     if (!ev) r.pos += dt * r.bps;
     else {
       r.pos = Math.min(r.pos + dt * r.bps, ev.t);
-      if (r.pos >= ev.t - HIT_BEATS) {
+      if (r.pos >= ev.t - hitBeats(r.L)) {
         const heard = listener.check(expected[r.idx], r.notBefore);
         if (heard) accept(r.idx, heard.onsetTime, null);
       }
@@ -262,7 +270,7 @@ function finish() {
 let colors = {};
 function readColors() {
   const cs = getComputedStyle(document.documentElement);
-  for (const k of ['card', 'text', 'muted', 'line', 'line-strong', 'accent', 'wood', 'wood-dark', 'fret', 'string', 'inlay', 'dot', 'dot-text',
+  for (const k of ['card', 'text', 'muted', 'line', 'line-strong', 'accent', 'belt', 'wood', 'wood-dark', 'fret', 'string', 'inlay', 'dot', 'dot-text',
     'hit-bg', 'hit-line', 'hit-text', 'miss-bg', 'miss-line', 'miss-text', 'now-bg', 'now-line', 'now-text',
     'next-bg', 'next-line', 'next-text', 'done-bg', 'done-line', 'done-text']) colors[k] = cs.getPropertyValue('--' + k).trim();
 }
@@ -314,7 +322,7 @@ function drawChords() {
   const v = view();
   g.textBaseline = 'middle';
   const i = Math.min(v.idx, v.events.length - 1), cur = v.events[i], next = v.events[i + 1];
-  const live = !v.idle && !v.done && v.idx < v.events.length && v.pos >= cur.t - HIT_BEATS;
+  const live = !v.idle && !v.done && v.idx < v.events.length && v.pos >= cur.t - hitBeats(v.L);
 
   g.textAlign = 'left'; g.font = '12px system-ui, sans-serif'; g.fillStyle = colors.muted;
   g.fillText(v.done ? 'Finished' : live ? 'Strum now' : 'Get ready', 28, 20);
@@ -339,9 +347,19 @@ function drawChords() {
     if (row < 0 || row > 3) return;
     const x = gx + (k % cols) * (bw + gap), y = 18 + row * (bh + gap);
     const st = v.status[k];
-    const kind = st === 'hit' ? 'hit' : st === 'miss' ? 'miss' : st === 'auto' ? 'done' : (k === v.idx && !v.idle && !v.done) ? 'now' : 'next';
+    // Like the fretboard circles: an outline closes in on the box as its strum
+    // approaches, and the box lights up at the moment to strum.
+    const away = v.idle ? Infinity : ev.t - v.pos, lead = 2;
+    const waiting = !st && !v.done && (v.demo || k >= v.idx);
+    const kind = st === 'hit' ? 'hit' : st === 'miss' ? 'miss' : st === 'auto' ? 'done' : (waiting && away <= 0.02) ? 'now' : 'next';
     g.fillStyle = colors[kind + '-bg']; g.strokeStyle = colors[kind + '-line']; g.lineWidth = kind === 'now' ? 2 : 1;
     box(g, x, y, bw, bh, 10); g.fill(); g.stroke();
+    if (waiting && away > 0.02 && away <= lead) {
+      const near = 1 - away / lead, grow = 12 * (1 - near);
+      g.globalAlpha = 0.3 + 0.7 * near; g.strokeStyle = colors.accent; g.lineWidth = 2.5;
+      box(g, x - grow, y - grow * 0.6, bw + 2 * grow, bh + 1.2 * grow, 10 + grow); g.stroke();
+      g.globalAlpha = 1;
+    }
     if (kind === 'now' && v.mode === 'tempo') {   // how far through the bar
       const part = Math.max(0, Math.min(1, (v.pos - ev.t) / ev.dur));
       g.fillStyle = colors['now-line']; box(g, x + 6, y + bh - 8, (bw - 12) * part, 3, 2); g.fill();
@@ -351,54 +369,68 @@ function drawChords() {
   });
 }
 
-// The Chords tab's conveyor belt: chord names moving towards the strum window.
+// The Chords tab's conveyor belt: chord names (and a song's words) moving towards the strum window.
 function drawChordBelt() {
   const { g, w } = fit($('chordBelt'));
   if (!w) return;
-  const v = view(), y = 50, playX = Math.max(100, Math.round(w * 0.3));
-  const xOf = (t) => playX + (t - v.pos) * PX_PER_BEAT;
+  const v = view(), y = 56, px = pxPerBeat(v.L), playX = Math.max(90, Math.round(w * 0.25));
+  const xOf = (t) => playX + (t - v.pos) * px;
+  const words = v.L.song;
   g.textBaseline = 'middle';
 
-  g.fillStyle = colors['now-bg']; box(g, playX - BOX_HALF, 22, BOX_HALF * 2, 56, 8); g.fill();
-  g.strokeStyle = colors.line; g.lineWidth = 1;
-  g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(w, y + 0.5); g.stroke();
-  // A tick on every beat, a taller line and a number at every bar.
-  for (let b = Math.ceil(v.pos - playX / PX_PER_BEAT); b <= v.length && xOf(b) < w; b++) {
-    if (b < 0) continue;
+  g.fillStyle = colors.belt; box(g, 0, 26, w, words ? 86 : 60, 12); g.fill();
+  g.fillStyle = colors['now-bg']; box(g, playX - BOX_HALF, 26, BOX_HALF * 2, 60, 8); g.fill();
+  // A tick on every beat, a line at every bar.
+  for (let b = Math.max(0, Math.ceil(v.pos - playX / px)); b <= v.length && xOf(b) < w; b++) {
     const x = Math.round(xOf(b)) + 0.5;
-    g.strokeStyle = colors['line-strong'];
-    g.beginPath(); g.moveTo(x, y + 22); g.lineTo(x, y + 28); g.stroke();
+    g.strokeStyle = colors['line-strong']; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x, 78); g.lineTo(x, 84); g.stroke();
   }
-  g.font = '12px system-ui, sans-serif';
-  v.bars.forEach((b, i) => {
-    const x = Math.round(xOf(b - 0.25)) + 0.5;
-    if (x < 0 || x > w) return;
-    g.strokeStyle = colors['line-strong'];
-    g.beginPath(); g.moveTo(x, 24); g.lineTo(x, 78); g.stroke();
-    if (i < v.bars.length - 1) { g.fillStyle = colors.muted; g.textAlign = 'left'; g.fillText(`Bar ${v.firstBar + i}`, x + 6, 90); }
-  });
+  if (!words) {
+    g.font = '12px system-ui, sans-serif';
+    v.bars.forEach((b, i) => {
+      const x = Math.round(xOf(b) - BAR_HALF - 6) + 0.5;
+      if (x < 0 || x > w) return;
+      g.strokeStyle = colors['line-strong']; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x, 30); g.lineTo(x, 84); g.stroke();
+      if (i < v.bars.length - 1) { g.fillStyle = colors.muted; g.textAlign = 'left'; g.fillText(`Bar ${v.firstBar + i}`, x + 4, 100); }
+    });
+  }
   g.strokeStyle = colors['now-line']; g.lineWidth = 2;
-  box(g, playX - BOX_HALF, 22, BOX_HALF * 2, 56, 8); g.stroke();
+  box(g, playX - BOX_HALF, 26, BOX_HALF * 2, 60, 8); g.stroke();
   g.fillStyle = colors['now-line']; g.textAlign = 'center'; g.font = '600 12px system-ui, sans-serif';
-  g.fillText('Strum now', playX, 10);
+  g.fillText('Strum now', playX, 12);
 
   v.events.forEach((ev, i) => {
-    const x = xOf(ev.t), tail = ev.dur * PX_PER_BEAT - BAR_HALF - 8;
-    if (x + Math.max(BAR_HALF, tail) < 0 || x - BAR_HALF > w) return;
+    const x = xOf(ev.t), next = v.events[i + 1];
+    const room = (next ? xOf(next.t) : x + 400) - x;      // space before the next chord
+    if (x + room < 0 || x - BAR_HALF > w) return;
     const st = v.status[i];
     const kind = st === 'hit' ? 'hit' : st === 'miss' ? 'miss' : st === 'auto' ? 'done'
-      : (i === v.idx && !v.done && !v.idle && v.pos >= ev.t - HIT_BEATS) ? 'now' : 'next';
+      : (i === v.idx && !v.done && !v.idle && v.pos >= ev.t - hitBeats(v.L)) ? 'now' : 'next';
+    const tail = ev.dur * px - BAR_HALF - 8;
     g.fillStyle = colors[kind + '-bg']; g.strokeStyle = colors[kind + '-line'];
     if (tail > BAR_HALF + 6) { g.lineWidth = 3; g.lineCap = 'round'; g.beginPath(); g.moveTo(x + BAR_HALF, y); g.lineTo(x + tail, y); g.stroke(); }
     g.lineWidth = 1.5;
     box(g, x - BAR_HALF, y - 18, BAR_HALF * 2, 36, 9); g.fill(); g.stroke();
     const name = ev.chord || ev.hold || '';
     g.fillStyle = colors[kind + '-text']; g.textAlign = 'center';
-    g.font = `700 ${name.length > 2 ? 12 : 14}px system-ui, sans-serif`;
+    g.font = `700 ${name.length > 3 ? 10 : name.length > 2 ? 12 : 14}px system-ui, sans-serif`;
     g.fillText(name, x, y + 1);
+    g.textAlign = 'left';
+    if (ev.section) { g.font = '600 11px system-ui, sans-serif'; g.fillStyle = colors.muted; g.fillText(ev.section.toUpperCase(), x - BAR_HALF, 17); }
+    if (ev.lyric) {   // the words sung on this chord, shrunk or cut short to fit before the next one
+      const sung = st === 'hit' || st === 'auto' || st === 'miss';
+      g.fillStyle = sung ? colors.muted : colors.text;
+      let text = ev.lyric, size = 15;
+      g.font = `${kind === 'now' ? 600 : 400} ${size}px system-ui, sans-serif`;
+      while (size > 11 && g.measureText(text).width > room - 10) { size--; g.font = `${kind === 'now' ? 600 : 400} ${size}px system-ui, sans-serif`; }
+      while (text.length > 3 && g.measureText(text + '…').width > room - 10) text = text.slice(0, -1);
+      g.fillText(text === ev.lyric ? text : text.trimEnd() + '…', x - BAR_HALF, 99);
+    }
     const off = v.offsets[i];
-    const note = st === 'miss' ? 'Missed' : (off !== null && off !== undefined && Math.abs(off) > 0.07 && Math.abs(off) > 0.5 * HIT_BEATS / v.bps) ? (off > 0 ? 'Late' : 'Early') : '';
-    if (note) { g.font = '11px system-ui, sans-serif'; g.fillStyle = colors[kind + '-line']; g.fillText(note, x, y - 28); }
+    const note = st === 'miss' ? 'Missed' : (off !== null && off !== undefined && Math.abs(off) > 0.07 && Math.abs(off) > 0.5 * hitBeats(v.L) / v.bps) ? (off > 0 ? 'Late' : 'Early') : '';
+    if (note && !ev.section) { g.textAlign = 'center'; g.font = '11px system-ui, sans-serif'; g.fillStyle = colors[kind + '-line']; g.fillText(note, x, 17); }
   });
 }
 
@@ -411,6 +443,7 @@ function drawBelt() {
   const xOf = (t) => playX + (t - v.pos) * PX_PER_BEAT;
   g.textBaseline = 'middle';
 
+  g.fillStyle = colors.belt; box(g, gutter - 4, 30, w - gutter + 4, 200, 12); g.fill();
   // The box a note must be in to count.
   g.fillStyle = colors['now-bg'];
   box(g, playX - BOX_HALF, 30, BOX_HALF * 2, 200, 8); g.fill();
@@ -438,7 +471,7 @@ function drawBelt() {
     if (x + Math.max(BAR_HALF, tail) < gutter || x - BAR_HALF > w) return;
     const st = v.status[i];
     const kind = st === 'hit' ? 'hit' : st === 'miss' ? 'miss' : st === 'auto' ? 'done'
-      : (i === v.idx && !v.done && !v.idle && v.pos >= ev.t - HIT_BEATS) ? 'now' : 'next';
+      : (i === v.idx && !v.done && !v.idle && v.pos >= ev.t - hitBeats(v.L)) ? 'now' : 'next';
     if (ev.notes.length > 1) {
       const ys = ev.notes.map((n) => laneY(n.s));
       g.strokeStyle = colors[kind + '-line']; g.lineWidth = 2;
@@ -459,7 +492,7 @@ function drawBelt() {
       g.fillText(ev.chord, x - BAR_HALF + 2, 40);
     }
     const off = v.offsets[i];
-    const note = st === 'miss' ? 'Missed' : (off !== null && off !== undefined && Math.abs(off) > 0.07 && Math.abs(off) > 0.5 * HIT_BEATS / v.bps) ? (off > 0 ? 'Late' : 'Early') : '';
+    const note = st === 'miss' ? 'Missed' : (off !== null && off !== undefined && Math.abs(off) > 0.07 && Math.abs(off) > 0.5 * hitBeats(v.L) / v.bps) ? (off > 0 ? 'Late' : 'Early') : '';
     if (note) {
       g.font = '12px system-ui, sans-serif'; g.fillStyle = colors[kind + '-line'];
       g.textAlign = 'center';
@@ -541,13 +574,13 @@ function drawFretboard() {
   if (v.done) return;
   const first = v.events[v.idx];
   // The chord shape in force: outlined, so the fingers can settle before the notes arrive.
-  const held = v.demo ? v.events.find((e) => v.pos - e.t <= HIT_BEATS) : first;
+  const held = v.demo ? v.events.find((e) => v.pos - e.t <= hitBeats(v.L)) : first;
   if (held && held.shape) {
     g.strokeStyle = colors.dot; g.lineWidth = 2; g.globalAlpha = 0.75;
     for (const n of held.shape) { g.beginPath(); g.arc(nutX + (n.f - 0.5) * fw, sy(n.s), 13, 0, Math.PI * 2); g.stroke(); }
     g.globalAlpha = 1;
   }
-  const shown = v.events.filter((e, i) => (v.demo ? v.pos - e.t <= HIT_BEATS : i >= v.idx) &&
+  const shown = v.events.filter((e, i) => (v.demo ? v.pos - e.t <= hitBeats(v.L) : i >= v.idx) &&
     (e === first || e.t - v.pos <= LEAD));
   // Furthest first, so the note to play now is drawn on top.
   shown.reverse().forEach((e) => e.notes.forEach((n) => dot(n, v.idle ? Infinity : e.t - v.pos)));
@@ -618,6 +651,12 @@ function syncButtons() {
   for (const lv of ['simple', 'medium', 'hard']) press('lv-' + lv, settings.level === lv);
 }
 
+// Levels apply to the practice progressions, not to songs; only your own songs can be edited.
+function syncSong() {
+  $('editSong').hidden = !lesson().mine;
+  $('levels').hidden = settings.tab !== 'chords' || !!lesson().song;
+}
+
 function fillLessons() {
   const list = tabLessons(), groups = [...new Set(list.map((l) => l.group))];
   $('lesson').replaceChildren(...groups.map((name) => {
@@ -626,11 +665,56 @@ function fillLessons() {
     og.append(...list.filter((l) => l.group === name).map((l) => new Option(l.title, l.base)));
     return og;
   }));
+  if (settings.tab === 'chords') {
+    const og = document.createElement('optgroup');
+    og.label = 'Your songs';
+    og.append(new Option('Add a song…', '+add'));
+    $('lesson').append(og);
+  }
   $('lesson').value = lesson().base;
-  $('levels').hidden = settings.tab !== 'chords';
+  syncSong();
   $('chordBelt').hidden = settings.tab !== 'chords';
   $('lessonLabel').textContent = settings.tab === 'chords' ? 'Progression' : 'Lesson';
   $('legendNow').textContent = settings.tab === 'chords' ? 'Strum now' : 'Play now';
+}
+
+// ---------- songs added by the user ----------
+let editing = null;
+function openSong(song) {
+  editing = song || null;
+  $('songTitle').value = song ? song.title : '';
+  $('songBeats').value = song ? song.beats : 4;
+  $('songText').value = song ? song.text : '';
+  $('songDelete').hidden = !song;
+  songPreview();
+  $('songDlg').showModal();
+}
+
+function songPreview() {
+  const { events, unknown } = parseSong($('songText').value, +$('songBeats').value || 4);
+  $('songInfo').textContent = !$('songText').value.trim() ? '' :
+    `${events.length} chord${events.length === 1 ? '' : 's'} found.` + (unknown.length ? ` Not recognised, so left out: ${unknown.join(', ')}.` : '');
+}
+
+function storeSongs() {
+  localStorage.setItem('uke-songs', JSON.stringify(mySongs));
+  loadSongs(); fillLessons(); fillBars(); changed();
+}
+
+function saveSong(e) {
+  const text = $('songText').value, beats = Math.min(16, Math.max(1, +$('songBeats').value || 4));
+  if (!parseSong(text, beats).events.length) { e.preventDefault(); $('songInfo').textContent = 'No chords found yet. Put chord names in brackets, like [C] or (Am).'; return; }
+  const song = { id: editing ? editing.id : `my-${Date.now()}`, title: $('songTitle').value.trim() || 'My song', beats, text };
+  mySongs = editing ? mySongs.map((x) => (x.id === song.id ? song : x)) : [...mySongs, song];
+  settings.tab = 'chords'; settings.chordLesson = song.id; settings.from = 1; settings.to = 999;
+  storeSongs();
+}
+
+function deleteSong() {
+  if (!editing || !confirm(`Delete "${editing.title}" from this device?`)) return;
+  mySongs = mySongs.filter((x) => x.id !== editing.id);
+  $('songDlg').close();
+  storeSongs();
 }
 
 function fillBars() {
@@ -661,7 +745,9 @@ function init() {
   $('a4').value = settings.a4;
   fillBars();
 
-  $('lesson').onchange = () => { settings[lessonKey()] = $('lesson').value; settings.from = 1; settings.to = 999; fillBars(); changed(); };
+  $('lesson').onchange = () => {
+    if ($('lesson').value === '+add') { $('lesson').value = lesson().base; openSong(null); return; }
+    settings[lessonKey()] = $('lesson').value; syncSong(); settings.from = 1; settings.to = 999; fillBars(); changed(); };
   $('fromBar').onchange = () => { settings.from = +$('fromBar').value; if (settings.to < settings.from) settings.to = settings.from; fillBars(); changed(); };
   $('toBar').onchange = () => { settings.to = +$('toBar').value; if (settings.from > settings.to) settings.from = settings.to; fillBars(); changed(); };
   $('speed').oninput = () => { settings.speed = +$('speed').value; changed(); };
@@ -675,6 +761,11 @@ function init() {
   for (const lv of ['simple', 'medium', 'hard']) {
     $('lv-' + lv).onclick = () => { settings.level = lv; settings.from = 1; settings.to = 999; fillBars(); changed(); };
   }
+  $('editSong').onclick = () => openSong(mySongs.find((x) => x.id === lesson().base));
+  $('songText').oninput = songPreview;
+  $('songBeats').oninput = songPreview;
+  $('songSave').onclick = saveSong;
+  $('songDelete').onclick = deleteSong;
   $('gHigh').onclick = () => { settings.lowG = false; changed(); };
   $('gLow').onclick = () => { settings.lowG = true; changed(); };
   $('aTop').onclick = () => { settings.gTop = false; changed(false); };
@@ -689,7 +780,7 @@ function init() {
     d.addEventListener('click', (e) => { if (e.target === d) d.close(); });   // click outside closes
   }
 
-  $('version').textContent = 'v15';
+  $('version').textContent = 'v16';
   changed();
   requestAnimationFrame(frame);
 }
