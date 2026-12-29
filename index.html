@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ukulele trainer</title>
-<link rel="stylesheet" href="style.css?v=16">
+<link rel="stylesheet" href="style.css?v=17">
 </head>
 <body>
 <main>
@@ -21,6 +21,7 @@
     <div class="seg tabs" role="group" aria-label="What to practise">
       <button id="tabMelody" type="button" aria-pressed="true">Melodies</button>
       <button id="tabChords" type="button" aria-pressed="false">Chords</button>
+      <button id="tabSongs" type="button" aria-pressed="false">Songs</button>
     </div>
     <label class="grow"><span id="lessonLabel">Lesson</span>
       <select id="lesson"></select>
@@ -31,12 +32,14 @@
       <button id="lv-medium" type="button" aria-pressed="false">Medium</button>
       <button id="lv-hard" type="button" aria-pressed="false">Hard</button>
     </div>
-    <label>From bar
-      <select id="fromBar"></select>
-    </label>
-    <label>to bar
-      <select id="toBar"></select>
-    </label>
+    <div id="bars" class="row">
+      <label>From bar
+        <select id="fromBar"></select>
+      </label>
+      <label>to bar
+        <select id="toBar"></select>
+      </label>
+    </div>
   </section>
 
   <div class="card stage">
@@ -45,7 +48,19 @@
     <canvas id="fret" role="img" aria-label="Fretboard showing where the coming notes are"></canvas>
   </div>
 
-  <section class="row transport" aria-label="Practice controls">
+  <section id="songBar" class="row transport" aria-label="Song controls" hidden>
+    <button id="songPlay" type="button" class="primary">Start</button>
+    <button id="songRestart" type="button">Back to the start</button>
+    <div class="seg" role="group" aria-label="Step through the chords">
+      <button id="songBack" type="button">Previous chord</button>
+      <button id="songNext" type="button">Next chord</button>
+    </div>
+    <label class="inline">Speed
+      <input id="songSpeed" type="range" min="5" max="100" step="5" value="50">
+    </label>
+    <label class="inline"><input id="songSound" type="checkbox"> Sound the chords</label>
+  </section>
+  <section id="transport" class="row transport" aria-label="Practice controls">
     <button id="startBtn" type="button" class="primary">Start</button>
     <button id="listenBtn" type="button">Play demo</button>
     <div class="seg" role="group" aria-label="Mode">
@@ -61,13 +76,13 @@
   </section>
   <p id="status" class="status" aria-live="polite" aria-atomic="true"></p>
 
-  <div class="legend row">
+  <div id="legend" class="legend row">
     <span><i class="sw hit"></i>Played</span>
     <span><i class="sw miss"></i>Missed</span>
     <span><i class="sw now"></i><span id="legendNow">Play now</span></span>
     <span><i class="sw next"></i>Coming up</span>
-    <span class="push" id="version">old code – reload</span>
   </div>
+  <p class="muted" style="text-align:right;margin:6px 6px 0" id="version">old code – reload</p>
 </main>
 
 <dialog id="tunerDlg" aria-labelledby="tunerTitle">
@@ -118,10 +133,6 @@
       <label for="songTitle">Title</label>
       <input id="songTitle" type="text" maxlength="60">
     </div>
-    <div class="setting">
-      <label for="songBeats">Beats for each chord</label>
-      <input id="songBeats" type="number" min="1" max="16" step="0.5" value="4">
-    </div>
     <label for="songText" class="muted">Paste the chords and words. Chords go in brackets among the words, or on their own line above the words.</label>
     <textarea id="songText" spellcheck="false" placeholder="[C]Words of the first [G7]line
 [F]words of the next [C]line
@@ -131,7 +142,7 @@ or
 (C)             (G7)
 Words of the first line"></textarea>
     <p class="muted" id="songInfo"></p>
-    <p class="muted">Songs you add are kept in this browser on this device only. Write [C:2] to give one chord 2 beats.</p>
+    <p class="muted">Songs you add are kept in this browser on this device only.</p>
     <div class="row end">
       <button id="songDelete" type="button" hidden>Delete</button>
       <button type="submit" value="cancel">Cancel</button>
@@ -139,6 +150,6 @@ Words of the first line"></textarea>
     </div>
   </form>
 </dialog>
-<script type="module" src="js/app.js?v=16"></script>
+<script type="module" src="js/app.js?v=17"></script>
 </body>
 </html>

@@ -306,7 +306,8 @@ export function parseSong(text, beats = 4) {
   const heading = (line) => /^[\[(]?[A-Za-z]+( [A-Za-z0-9]+)?[\])]?:$/.test(line.trim()) || /^[\[(]?(intro|verse|chorus|bridge|outro|ending|solo|instrumental)( \d+)?[\])]?:?$/i.test(line.trim());
   const events = [];
   let section = '';
-  const add = (name, b, lyric) => { events.push({ name, beats: b, lyric: lyric.trim(), ...(section ? { section } : {}) }); section = ''; };
+  let fresh = true;                       // the next chord starts a new line of the sheet
+  const add = (name, b, lyric) => { events.push({ name, beats: b, lyric: lyric.trim(), ...(section ? { section } : {}), ...(fresh ? { line: true } : {}) }); section = ''; fresh = false; };
   const tail = (words) => {               // words sung before the next chord arrives
     if (!words.trim()) return;
     if (events.length) events[events.length - 1].lyric = `${events[events.length - 1].lyric} ${words.trim()}`.trim();
@@ -316,6 +317,7 @@ export function parseSong(text, beats = 4) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!line.trim()) continue;
+    fresh = true;
     const above = chordsOf(line);
     if (above) {
       const words = i + 1 < lines.length && lines[i + 1].trim() && !chordsOf(lines[i + 1]) && !heading(lines[i + 1]) && !INLINE.test(lines[i + 1]) ? lines[i + 1] : null;
@@ -357,15 +359,15 @@ export function parseSong(text, beats = 4) {
   return { events: known, unknown };
 }
 
-// Turn a song into a lesson for the Chords tab: one strum for each chord.
+// Turn a song into something the Songs tab can scroll: its chords in order, each with its words.
 export function songLesson({ id, title, text, beats = 4, bpm = 100 }) {
   const { events, unknown } = parseSong(text, beats);
   const lesson = build({
-    id, group: 'Songs', title, kind: 'chords', bpm, beatsPerBar: 4,
+    id, group: 'Songs', title, kind: 'songs', bpm, beatsPerBar: 4,
     bars: events.length ? events.map((e) => strum(e.name, e.beats)) : [strum('C')],
     note: unknown.length ? `Left out, because the app does not know these chords: ${unknown.join(', ')}.` : '',
   });
-  lesson.events.forEach((e, i) => { if (events[i]) { e.lyric = events[i].lyric; if (events[i].section) e.section = events[i].section; } });
+  lesson.events.forEach((e, i) => { if (events[i]) { e.lyric = events[i].lyric; if (events[i].section) e.section = events[i].section; if (events[i].line) e.line = true; } });
   return { ...lesson, base: id, song: true, empty: !events.length };
 }
 

@@ -1,6 +1,6 @@
-import { LESSONS, SONGS, songLesson, parseSong, semitones } from './songs.js?v=16';
-import { Listener, detectFundamental } from './detect.js?v=16';
-import { pluckWave } from './synth.js?v=16';
+import { LESSONS, SONGS, songLesson, parseSong, semitones } from './songs.js?v=17';
+import { Listener, detectFundamental } from './detect.js?v=17';
+import { pluckWave } from './synth.js?v=17';
 
 const $ = (id) => document.getElementById(id);
 const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
@@ -17,7 +17,7 @@ const hitBeats = (L) => (BAR_HALF + BOX_HALF) / pxPerBeat(L);
 
 // ---------- settings ----------
 const settings = Object.assign(
-  { lowG: false, gTop: false, mode: 'wait', speed: 50, loop: true, click: true, a4: 440, tab: 'melody', level: 'simple', lesson: LESSONS[0].id, chordLesson: '', from: 1, to: 99 },
+  { lowG: false, gTop: false, mode: 'wait', speed: 50, loop: true, click: true, a4: 440, tab: 'melody', level: 'simple', lesson: LESSONS[0].id, chordLesson: '', songLesson: '', songSpeed: 50, songSound: false, from: 1, to: 99 },
   JSON.parse(localStorage.getItem('uke-settings') || '{}'),
 );
 const save = () => localStorage.setItem('uke-settings', JSON.stringify(settings));
@@ -26,7 +26,7 @@ const save = () => localStorage.setItem('uke-settings', JSON.stringify(settings)
 const midiToFreq = (m) => settings.a4 * Math.pow(2, (m - 69) / 12);
 
 // The two tabs each remember their own lesson.
-const lessonKey = () => (settings.tab === 'chords' ? 'chordLesson' : 'lesson');
+const lessonKey = () => ({ chords: 'chordLesson', songs: 'songLesson' })[settings.tab] || 'lesson';
 // On the Chords tab every progression comes in three levels; the picker lists one level's worth.
 // Songs the user has added on this device (chords and words as pasted text).
 let mySongs = JSON.parse(localStorage.getItem('uke-songs') || '[]');
@@ -435,6 +435,7 @@ function drawChordBelt() {
 }
 
 function drawBelt() {
+  if (lesson().kind === 'songs') { stepSong(); drawSongBelt(); drawSongBoard(); return; }
   if (lesson().kind === 'chords') { drawChords(); drawChordBelt(); return; }
   const { g, w, h } = fit($('belt'));
   const v = view(), order = laneOrder();
@@ -630,7 +631,7 @@ function frame() {
     updateTuner(ctx.currentTime);
   }
   drawBelt();
-  drawFretboard();
+  if (settings.tab !== 'songs') drawFretboard();
 }
 
 // ---------- controls ----------
@@ -647,14 +648,15 @@ function syncButtons() {
   press('modeWait', settings.mode === 'wait'); press('modeTempo', settings.mode === 'tempo');
   press('gHigh', !settings.lowG); press('gLow', settings.lowG);
   press('aTop', !settings.gTop); press('gTop', settings.gTop);
-  press('tabMelody', settings.tab === 'melody'); press('tabChords', settings.tab === 'chords');
+  press('tabMelody', settings.tab === 'melody'); press('tabChords', settings.tab === 'chords'); press('tabSongs', settings.tab === 'songs');
+  $('songPlay').textContent = song.playing ? 'Pause' : 'Start';
   for (const lv of ['simple', 'medium', 'hard']) press('lv-' + lv, settings.level === lv);
 }
 
 // Levels apply to the practice progressions, not to songs; only your own songs can be edited.
 function syncSong() {
   $('editSong').hidden = !lesson().mine;
-  $('levels').hidden = settings.tab !== 'chords' || !!lesson().song;
+  $('levels').hidden = settings.tab !== 'chords';
 }
 
 function fillLessons() {
@@ -665,7 +667,7 @@ function fillLessons() {
     og.append(...list.filter((l) => l.group === name).map((l) => new Option(l.title, l.base)));
     return og;
   }));
-  if (settings.tab === 'chords') {
+  if (settings.tab === 'songs') {
     const og = document.createElement('optgroup');
     og.label = 'Your songs';
     og.append(new Option('Add a song…', '+add'));
@@ -673,17 +675,118 @@ function fillLessons() {
   }
   $('lesson').value = lesson().base;
   syncSong();
-  $('chordBelt').hidden = settings.tab !== 'chords';
-  $('lessonLabel').textContent = settings.tab === 'chords' ? 'Progression' : 'Lesson';
+  const songs = settings.tab === 'songs';
+  $('chordBelt').hidden = settings.tab === 'melody';
+  $('fret').hidden = songs; $('bars').hidden = songs; $('transport').hidden = songs; $('legend').hidden = songs;
+  $('songBar').hidden = !songs;
+  $('lessonLabel').textContent = songs ? 'Song' : settings.tab === 'chords' ? 'Progression' : 'Lesson';
   $('legendNow').textContent = settings.tab === 'chords' ? 'Strum now' : 'Play now';
+}
+
+// ---------- the Songs tab ----------
+// No listening and no beat here: the chords and words simply scroll past a
+// marker at a speed the player sets, like a teleprompter.
+const song = { x: 0, playing: false, last: 0, at: -1, key: '', layout: null };
+
+// Where each chord sits along the belt. A chord takes as much room as its words need.
+function songLayout(canvas) {
+  const L = lesson(), key = L.id + '|' + L.events.length + '|' + (L.events[0] && L.events[0].lyric);
+  if (song.key === key && song.layout) return song.layout;
+  const g = canvas.getContext('2d');
+  g.font = '17px system-ui, sans-serif';
+  let x = 0;
+  const xs = L.events.map((ev, i) => {
+    if (i && ev.line) x += 44;                                   // a gap where the sheet starts a new line
+    const here = x;
+    x += Math.max(2 * BAR_HALF + 26, g.measureText(ev.lyric || '').width + 22);
+    return here;
+  });
+  song.key = key; song.layout = { xs, total: x };
+  return song.layout;
+}
+
+const songIndex = (layout) => { let i = -1; while (i + 1 < layout.xs.length && layout.xs[i + 1] <= song.x + 1) i++; return i; };
+
+function songJump(step) {
+  const layout = songLayout($('chordBelt')), i = songIndex(layout);
+  const to = Math.max(0, Math.min(layout.xs.length - 1, step < 0 && song.x - layout.xs[Math.max(0, i)] > 12 ? i : i + step));
+  song.x = layout.xs[to]; song.at = to - 1;
+}
+
+function stepSong() {
+  const layout = songLayout($('chordBelt')), now = performance.now();
+  if (song.playing) {
+    song.x += (Math.min(250, now - song.last) / 1000) * (settings.songSpeed * 1.6);   // 50 on the slider is 80 px a second
+    if (song.x >= layout.total) { song.x = layout.total; song.playing = false; syncButtons(); }
+  }
+  song.last = now;
+  const i = songIndex(layout);
+  if (i > song.at && song.playing && settings.songSound && ctx && ctx.state === 'running') pluck(lesson().events[i], ctx.currentTime + 0.02);
+  song.at = i;
+}
+
+function drawSongBelt() {
+  const { g, w } = fit($('chordBelt'));
+  if (!w) return;
+  const L = lesson(), layout = songLayout($('chordBelt')), cur = songIndex(layout);
+  const y = 56, playX = Math.max(70, Math.round(w * 0.2));
+  g.textBaseline = 'middle';
+  g.fillStyle = colors.belt; box(g, 0, 26, w, 86, 12); g.fill();
+  g.fillStyle = colors['now-bg']; box(g, playX - BAR_HALF - 5, 28, 2 * BAR_HALF + 10, 58, 10); g.fill();
+  g.strokeStyle = colors['now-line']; g.lineWidth = 2; g.stroke();
+  L.events.forEach((ev, i) => {
+    const x = playX + layout.xs[i] - song.x, end = playX + (i + 1 < layout.xs.length ? layout.xs[i + 1] : layout.total) - song.x;
+    if (end < 0 || x - 60 > w) return;
+    const kind = i < cur ? 'done' : i === cur ? 'now' : 'next';
+    if (i && ev.line) { g.strokeStyle = colors['line-strong']; g.lineWidth = 1; g.beginPath(); g.moveTo(x - BAR_HALF - 22, 34); g.lineTo(x - BAR_HALF - 22, 106); g.stroke(); }
+    g.fillStyle = colors[kind + '-bg']; g.strokeStyle = colors[kind + '-line']; g.lineWidth = 1.5;
+    box(g, x - BAR_HALF, y - 18, BAR_HALF * 2, 36, 9); g.fill(); g.stroke();
+    const name = ev.chord || '';
+    g.fillStyle = colors[kind + '-text']; g.textAlign = 'center';
+    g.font = `700 ${name.length > 3 ? 10 : name.length > 2 ? 12 : 14}px system-ui, sans-serif`;
+    g.fillText(name, x, y + 1);
+    g.textAlign = 'left';
+    if (ev.section) { g.font = '600 11px system-ui, sans-serif'; g.fillStyle = colors.muted; g.fillText(ev.section.toUpperCase(), x - BAR_HALF, 14); }
+    if (ev.lyric) {
+      g.font = `${i === cur ? 600 : 400} 17px system-ui, sans-serif`;
+      g.fillStyle = i < cur ? colors.muted : colors.text;
+      g.fillText(ev.lyric, x - BAR_HALF, 98);
+    }
+  });
+}
+
+// The chord being played and the next few different ones, as diagrams.
+function drawSongBoard() {
+  const { g, w } = fit($('belt'));
+  const L = lesson(), cur = Math.max(0, songIndex(songLayout($('chordBelt'))));
+  g.textBaseline = 'middle'; g.textAlign = 'left';
+  const ev = L.events[cur];
+  g.font = '12px system-ui, sans-serif'; g.fillStyle = colors.muted; g.fillText('Now', 28, 20);
+  g.font = '600 34px ui-serif, Georgia, serif'; g.fillStyle = colors['now-line']; g.fillText(ev.chord || '', 28, 50);
+  diagram(g, ev, 40, 100, 96, 116, true);
+  // Coming up: each change of chord, not each repeat.
+  const coming = [];
+  for (let i = cur + 1; i < L.events.length && coming.length < 5; i++) {
+    const last = coming.length ? coming[coming.length - 1] : ev;
+    if (L.events[i].chord !== last.chord) coming.push(L.events[i]);
+  }
+  const x0 = 200, step = Math.max(92, Math.min(130, (w - x0 - 10) / Math.max(1, Math.min(5, coming.length))));
+  g.font = '12px system-ui, sans-serif'; g.fillStyle = colors.muted;
+  if (coming.length) g.fillText('Coming up', x0, 20);
+  coming.forEach((c, k) => {
+    const x = x0 + k * step;
+    if (x + 70 > w) return;
+    g.font = '600 20px ui-serif, Georgia, serif'; g.fillStyle = colors.text; g.fillText(c.chord || '', x, 50);
+    diagram(g, c, x + 8, 112, 60, 80, false);
+  });
 }
 
 // ---------- songs added by the user ----------
 let editing = null;
-function openSong(song) {
+function openSong(sng) {
+  const song = sng;
   editing = song || null;
   $('songTitle').value = song ? song.title : '';
-  $('songBeats').value = song ? song.beats : 4;
   $('songText').value = song ? song.text : '';
   $('songDelete').hidden = !song;
   songPreview();
@@ -691,7 +794,7 @@ function openSong(song) {
 }
 
 function songPreview() {
-  const { events, unknown } = parseSong($('songText').value, +$('songBeats').value || 4);
+  const { events, unknown } = parseSong($('songText').value);
   $('songInfo').textContent = !$('songText').value.trim() ? '' :
     `${events.length} chord${events.length === 1 ? '' : 's'} found.` + (unknown.length ? ` Not recognised, so left out: ${unknown.join(', ')}.` : '');
 }
@@ -702,11 +805,11 @@ function storeSongs() {
 }
 
 function saveSong(e) {
-  const text = $('songText').value, beats = Math.min(16, Math.max(1, +$('songBeats').value || 4));
+  const text = $('songText').value, beats = 4;
   if (!parseSong(text, beats).events.length) { e.preventDefault(); $('songInfo').textContent = 'No chords found yet. Put chord names in brackets, like [C] or (Am).'; return; }
   const song = { id: editing ? editing.id : `my-${Date.now()}`, title: $('songTitle').value.trim() || 'My song', beats, text };
   mySongs = editing ? mySongs.map((x) => (x.id === song.id ? song : x)) : [...mySongs, song];
-  settings.tab = 'chords'; settings.chordLesson = song.id; settings.from = 1; settings.to = 999;
+  settings.tab = 'songs'; settings.songLesson = song.id;
   storeSongs();
 }
 
@@ -729,7 +832,7 @@ function fillBars() {
 
 function changed(resetRun = true) {
   save();
-  if (resetRun) { run = null; loadPitches(); setStatus(lesson().note); }
+  if (resetRun) { run = null; loadPitches(); setStatus(lesson().note); song.x = 0; song.at = -1; song.playing = false; song.key = ''; }
   $('speedOut').textContent = `${settings.speed}%`;
   syncButtons();
 }
@@ -755,7 +858,7 @@ function init() {
   $('click').onchange = () => { settings.click = $('click').checked; changed(false); };
   $('modeWait').onclick = () => { settings.mode = 'wait'; changed(); };
   $('modeTempo').onclick = () => { settings.mode = 'tempo'; changed(); };
-  for (const [id, tab] of [['tabMelody', 'melody'], ['tabChords', 'chords']]) {
+  for (const [id, tab] of [['tabMelody', 'melody'], ['tabChords', 'chords'], ['tabSongs', 'songs']]) {
     $(id).onclick = () => { settings.tab = tab; settings.from = 1; settings.to = 999; fillLessons(); fillBars(); changed(); };
   }
   for (const lv of ['simple', 'medium', 'hard']) {
@@ -763,7 +866,18 @@ function init() {
   }
   $('editSong').onclick = () => openSong(mySongs.find((x) => x.id === lesson().base));
   $('songText').oninput = songPreview;
-  $('songBeats').oninput = songPreview;
+  $('songPlay').onclick = async () => {
+    if (!song.playing && settings.songSound) await ensureAudio();
+    if (!song.playing && song.x >= songLayout($('chordBelt')).total) song.x = 0;
+    song.playing = !song.playing; song.last = performance.now(); syncButtons();
+  };
+  $('songRestart').onclick = () => { song.x = 0; song.at = -1; };
+  $('songBack').onclick = () => songJump(-1);
+  $('songNext').onclick = () => songJump(1);
+  $('songSpeed').value = settings.songSpeed;
+  $('songSpeed').oninput = () => { settings.songSpeed = +$('songSpeed').value; save(); };
+  $('songSound').checked = settings.songSound;
+  $('songSound').onchange = () => { settings.songSound = $('songSound').checked; save(); if (settings.songSound) ensureAudio(); };
   $('songSave').onclick = saveSong;
   $('songDelete').onclick = deleteSong;
   $('gHigh').onclick = () => { settings.lowG = false; changed(); };
@@ -780,7 +894,7 @@ function init() {
     d.addEventListener('click', (e) => { if (e.target === d) d.close(); });   // click outside closes
   }
 
-  $('version').textContent = 'v16';
+  $('version').textContent = 'v17';
   changed();
   requestAnimationFrame(frame);
 }
