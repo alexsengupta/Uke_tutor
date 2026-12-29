@@ -1,0 +1,5 @@
+# Source scores and tab photos stay on this computer; the app does not need them.
+stairway-to-heaven.pdf
+IMG_*.jpg
+.claude/
+.DS_Store

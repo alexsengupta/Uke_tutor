@@ -1,0 +1,532 @@
+import { LESSONS, semitones } from './songs.js?v=11';
+import { Listener, detectFundamental } from './detect.js?v=11';
+import { pluckWave } from './synth.js?v=11';
+
+const $ = (id) => document.getElementById(id);
+const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+// ?selftest plays the built-in synth into the listener in place of a microphone.
+const SELFTEST = new URLSearchParams(location.search).has('selftest');
+const LATENCY = 0.03;          // seconds between a pluck and the app hearing it
+const PX_PER_BEAT = 116;
+const BAR_HALF = 17;           // half the width of a note bar, px
+const BOX_HALF = 10;           // half the width of the "Play now" box, px
+// A note counts while its bar overlaps the box: this far (in beats) either side of its beat.
+const HIT_BEATS = (BAR_HALF + BOX_HALF) / PX_PER_BEAT;
+
+// ---------- settings ----------
+const settings = Object.assign(
+  { lowG: false, gTop: false, mode: 'wait', speed: 50, loop: true, click: true, a4: 440, lesson: LESSONS[0].id, from: 1, to: 99 },
+  JSON.parse(localStorage.getItem('uke-settings') || '{}'),
+);
+const save = () => localStorage.setItem('uke-settings', JSON.stringify(settings));
+
+// Pitch of a note, relative to the chosen reference for the A above middle C.
+const midiToFreq = (m) => settings.a4 * Math.pow(2, (m - 69) / 12);
+
+const lesson = () => LESSONS.find((l) => l.id === settings.lesson) || LESSONS[0];
+const midiOf = (n) => ({ A: 69, E: 64, C: 60, G: settings.lowG ? 55 : 67 })[n.s] + semitones(n);
+const laneOrder = () => (settings.gTop ? ['G', 'C', 'E', 'A'] : ['A', 'E', 'C', 'G']);
+
+// Events of the chosen bar range, shifted so the range starts at beat 0.
+function selection() {
+  const L = lesson();
+  const from = Math.min(Math.max(1, settings.from), L.barCount);
+  const to = Math.min(Math.max(from, settings.to), L.barCount);
+  const shift = L.barStarts[from - 1];
+  const events = L.events.filter((e) => e.bar >= from && e.bar <= to).map((e) => ({ ...e, t: e.t - shift }));
+  // bars: where each bar of the range starts, plus where the last one ends.
+  const bars = L.barStarts.slice(from - 1, to + 1).map((b) => b - shift);
+  return { L, from, to, events, bars, firstBar: L.firstBar + from - 1, length: bars[bars.length - 1] };
+}
+
+// ---------- audio ----------
+const WINDOW = 8192;
+let ctx = null, detectIn = null, listener = null, buf = null, micOn = false;
+
+async function ensureAudio() {
+  if (!ctx) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    detectIn = ctx.createGain();
+    buf = new Float32Array(WINDOW + 1);
+    listener = new Listener(ctx.sampleRate, WINDOW);
+    loadPitches();
+    // Listening runs on the audio clock, not the screen refresh, so it keeps
+    // working at full rate even when the display is slow or throttled.
+    const tap = ctx.createScriptProcessor(1024, 1, 1);
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    tap.onaudioprocess = (e) => {
+      const input = e.inputBuffer.getChannelData(0);
+      buf.copyWithin(0, input.length);
+      buf.set(input, buf.length - input.length);
+      listener.process(buf, ctx.currentTime);
+      if (run && !run.done) step();
+    };
+    detectIn.connect(tap).connect(mute).connect(ctx.destination);
+  }
+  if (ctx.state !== 'running') await ctx.resume();
+}
+
+async function enableMic() {
+  await ensureAudio();
+  if (micOn || SELFTEST) { micOn = true; return true; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setStatus('This page cannot use the microphone. Open it from localhost or an https address.', true);
+    return false;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    });
+    ctx.createMediaStreamSource(stream).connect(detectIn);
+    micOn = true;
+    return true;
+  } catch (err) {
+    setStatus('Microphone access was not given, so the app cannot hear you.', true);
+    return false;
+  }
+}
+
+// What the listener should look for, per event: each note counts by its
+// fundamental or its octave overtone.
+let expected = [];
+function loadPitches() {
+  const { events } = selection();
+  const perEvent = events.map((ev, i) => ev.notes.map((n) => {
+    const m = midiOf(n), f = midiToFreq(m);
+    return { freqs: [f, 2 * f], repeat: i > 0 && events[i - 1].notes.some((p) => midiOf(p) === m) };
+  }));
+  if (!listener) return;
+  listener.setPitches(perEvent.flat().flatMap((e) => e.freqs));
+  expected = perEvent.map((ev) => ev.map((e) => ({ idx: e.freqs.map((f) => listener.indexOf(f)), repeat: e.repeat })));
+}
+
+// Demo sound: one plucked-string recording per pitch, made on first use.
+const waves = new Map();
+const ringing = {};            // the note still sounding on each string
+function pluck(ev, at) {
+  const lowFirst = ['G', 'C', 'E', 'A'];
+  const notes = [...ev.notes].sort((x, y) => lowFirst.indexOf(x.s) - lowFirst.indexOf(y.s));
+  notes.forEach((n, k) => {
+    const f = midiToFreq(midiOf(n)), key = f.toFixed(2), when = at + k * 0.012;   // a quick strum
+    if (!waves.has(key)) {
+      const data = pluckWave(f, ctx.sampleRate);
+      const b = ctx.createBuffer(1, data.length, ctx.sampleRate);
+      b.getChannelData(0).set(data);
+      waves.set(key, b);
+    }
+    const src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = waves.get(key);
+    g.gain.value = 0.3;
+    // Plucking a string again stops the note that was ringing on it.
+    const old = ringing[n.s];
+    if (old) { old.gain.setValueAtTime(0.3, when); old.gain.linearRampToValueAtTime(0, when + 0.01); }
+    ringing[n.s] = g;
+    src.connect(g); g.connect(ctx.destination);
+    if (SELFTEST) g.connect(detectIn);
+    src.start(when);
+  });
+}
+
+function tick(accent) {
+  const o = ctx.createOscillator(), g = ctx.createGain(), at = ctx.currentTime;
+  o.type = 'square'; o.frequency.value = accent ? 1500 : 1000;
+  g.gain.setValueAtTime(0.04, at);
+  g.gain.exponentialRampToValueAtTime(0.0005, at + 0.03);
+  o.connect(g).connect(ctx.destination);
+  o.start(at); o.stop(at + 0.04);
+}
+
+// ---------- a run through the selection ----------
+let run = null;
+
+async function start(demo) {
+  await ensureAudio();
+  if (!demo && !(await enableMic())) return;
+  begin(demo);
+}
+
+function begin(demo) {
+  loadPitches();
+  const sel = selection();
+  const bps = (sel.L.bpm * settings.speed) / 100 / 60;
+  const mode = demo ? 'tempo' : settings.mode;
+  const leadIn = mode === 'tempo' ? (sel.L.beatsPerBar > 6 ? 3 : sel.L.beatsPerBar) : 2;
+  run = {
+    ...sel, bps, mode, demo, leadIn,
+    judged: !demo || SELFTEST,
+    idx: 0, pos: -leadIn, t0: ctx.currentTime + leadIn / bps, last: ctx.currentTime,
+    status: sel.events.map(() => null), offsets: sel.events.map(() => null),
+    lastBeat: -Infinity, scheduled: 0, notBefore: -Infinity, done: false,
+  };
+  setStatus(demo ? 'Playing the passage.' : mode === 'tempo' ? 'Count-in, then play in time.' : 'Play each note as it reaches the line.');
+  syncButtons();
+}
+
+function stop(message) {
+  if (run) run.done = true;
+  if (message !== undefined) setStatus(message);
+  syncButtons();
+}
+
+function accept(i, onsetTime, offset) {
+  run.status[i] = 'hit';
+  run.offsets[i] = offset;
+  listener.consume();
+  const next = run.events[i + 1];
+  const gap = next ? (next.t - run.events[i].t) / run.bps : 0.6;
+  run.notBefore = onsetTime + Math.min(0.3, 0.5 * gap);
+  run.idx = i + 1;
+}
+
+function step() {
+  const now = ctx.currentTime, r = run, ev = r.events[r.idx];
+  if (r.mode === 'tempo') {
+    r.pos = (now - r.t0) * r.bps;
+    const beat = Math.floor(r.pos);
+    if (settings.click && beat > r.lastBeat && beat < r.length) {
+      r.lastBeat = beat;
+      tick(beat < 0 ? beat === Math.ceil(-r.leadIn) : r.bars.includes(beat));
+    }
+    if (r.demo) {
+      while (r.scheduled < r.events.length && r.t0 + r.events[r.scheduled].t / r.bps < now + 0.1) {
+        pluck(r.events[r.scheduled], Math.max(now, r.t0 + r.events[r.scheduled].t / r.bps));
+        r.scheduled++;
+      }
+    }
+    if (ev && r.judged) {
+      const due = r.t0 + ev.t / r.bps;
+      const heard = listener.check(expected[r.idx], r.notBefore);
+      const offset = heard ? heard.onsetTime - LATENCY - due : 0;
+      const win = HIT_BEATS / r.bps;
+      if (heard && Math.abs(offset) <= win) accept(r.idx, heard.onsetTime, offset);
+      else if (now > due + LATENCY + win + 0.06) { r.status[r.idx] = 'miss'; r.idx++; }
+    } else if (ev && r.pos >= ev.t) {
+      r.status[r.idx] = 'auto'; r.idx++;
+    }
+  } else {
+    const dt = Math.min(0.1, now - r.last);
+    if (!ev) r.pos += dt * r.bps;
+    else {
+      r.pos = Math.min(r.pos + dt * r.bps, ev.t);
+      if (r.pos >= ev.t - HIT_BEATS) {
+        const heard = listener.check(expected[r.idx], r.notBefore);
+        if (heard) accept(r.idx, heard.onsetTime, null);
+      }
+    }
+  }
+  r.last = now;
+  if (r.pos > r.length + 0.5) finish();
+}
+
+function finish() {
+  const r = run;
+  if (settings.loop) { begin(r.demo); return; }
+  let message = 'Finished.';
+  if (r.mode === 'tempo' && r.judged) {
+    const hits = r.status.filter((s) => s === 'hit').length;
+    const offs = r.offsets.filter((o) => o !== null);
+    message = `Played ${hits} of ${r.events.length} notes.`;
+    if (offs.length) {
+      const mean = Math.round((offs.reduce((a, b) => a + b, 0) / offs.length) * 1000);
+      message += Math.abs(mean) < 25 ? ' Timing on the beat.' : ` On average ${Math.abs(mean)} ms ${mean > 0 ? 'late' : 'early'}.`;
+    }
+  }
+  stop(message);
+}
+
+// ---------- drawing ----------
+let colors = {};
+function readColors() {
+  const cs = getComputedStyle(document.documentElement);
+  for (const k of ['card', 'text', 'muted', 'line', 'line-strong', 'accent', 'wood', 'wood-dark', 'fret', 'string', 'inlay', 'dot', 'dot-text',
+    'hit-bg', 'hit-line', 'hit-text', 'miss-bg', 'miss-line', 'miss-text', 'now-bg', 'now-line', 'now-text',
+    'next-bg', 'next-line', 'next-text', 'done-bg', 'done-line', 'done-text']) colors[k] = cs.getPropertyValue('--' + k).trim();
+}
+
+function fit(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  }
+  const g = canvas.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  return { g, w, h };
+}
+
+function box(g, x, y, w, h, r) {
+  g.beginPath();
+  if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h);
+}
+
+function view() {
+  if (run) return run;
+  const sel = selection();
+  return { ...sel, pos: -1, idx: 0, status: [], offsets: [], mode: settings.mode, idle: true };
+}
+
+// A harmonic is written the way tabs write it: <12>.
+const label = (n) => (n.h ? `‹${n.f}›` : String(n.f));
+
+function drawBelt() {
+  const { g, w, h } = fit($('belt'));
+  const v = view(), order = laneOrder();
+  const gutter = 46, playX = Math.max(gutter + 70, Math.round(w * 0.3));
+  const laneY = (s) => 58 + order.indexOf(s) * 48;
+  const xOf = (t) => playX + (t - v.pos) * PX_PER_BEAT;
+  g.textBaseline = 'middle';
+
+  // The box a note must be in to count.
+  g.fillStyle = colors['now-bg'];
+  box(g, playX - BOX_HALF, 30, BOX_HALF * 2, 200, 8); g.fill();
+
+  g.lineWidth = 1; g.strokeStyle = colors.line;
+  for (const s of order) { g.beginPath(); g.moveTo(gutter, laneY(s) + 0.5); g.lineTo(w, laneY(s) + 0.5); g.stroke(); }
+
+  g.font = '12px system-ui, sans-serif';
+  v.bars.forEach((b, i) => {
+    const x = Math.round(xOf(b - 0.25)) + 0.5;
+    if (x < gutter || x > w) return;
+    g.strokeStyle = colors['line-strong'];
+    g.beginPath(); g.moveTo(x, 38); g.lineTo(x, 222); g.stroke();
+    if (i < v.bars.length - 1) { g.fillStyle = colors.muted; g.textAlign = 'left'; g.fillText(`Bar ${v.firstBar + i}`, x + 6, 240); }
+  });
+
+  g.strokeStyle = colors['now-line']; g.lineWidth = 2;
+  box(g, playX - BOX_HALF, 30, BOX_HALF * 2, 200, 8); g.stroke();
+  g.fillStyle = colors['now-line']; g.textAlign = 'center'; g.font = '600 12px system-ui, sans-serif';
+  g.fillText('Play now', playX, 15);
+
+  v.events.forEach((ev, i) => {
+    const x = xOf(ev.t);
+    const tail = ev.dur * PX_PER_BEAT - BAR_HALF - 8;   // thin line showing how long the note rings
+    if (x + Math.max(BAR_HALF, tail) < gutter || x - BAR_HALF > w) return;
+    const st = v.status[i];
+    const kind = st === 'hit' ? 'hit' : st === 'miss' ? 'miss' : st === 'auto' ? 'done'
+      : (i === v.idx && !v.done && !v.idle && v.pos >= ev.t - HIT_BEATS) ? 'now' : 'next';
+    if (ev.notes.length > 1) {
+      const ys = ev.notes.map((n) => laneY(n.s));
+      g.strokeStyle = colors[kind + '-line']; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(x, Math.min(...ys)); g.lineTo(x, Math.max(...ys)); g.stroke();
+    }
+    for (const n of ev.notes) {
+      const y = laneY(n.s);
+      g.fillStyle = colors[kind + '-bg']; g.strokeStyle = colors[kind + '-line']; g.lineWidth = 1.5;
+      if (tail > BAR_HALF + 6) { g.lineWidth = 3; g.lineCap = 'round'; g.beginPath(); g.moveTo(x + BAR_HALF, y); g.lineTo(x + tail, y); g.stroke(); g.lineWidth = 1.5; }
+      box(g, x - BAR_HALF, y - 15, BAR_HALF * 2, 30, 9); g.fill(); g.stroke();
+      g.fillStyle = colors[kind + '-text']; g.textAlign = 'center';
+      g.font = `600 ${n.h ? 13 : 15}px system-ui, sans-serif`;
+      g.fillText(label(n), x, y + 1);
+    }
+    const off = v.offsets[i];
+    const note = st === 'miss' ? 'Missed' : (off !== null && off !== undefined && Math.abs(off) > 0.07 && Math.abs(off) > 0.5 * HIT_BEATS / v.bps) ? (off > 0 ? 'Late' : 'Early') : '';
+    if (note) {
+      g.font = '12px system-ui, sans-serif'; g.fillStyle = colors[kind + '-line'];
+      g.fillText(note, x, Math.min(...ev.notes.map((n) => laneY(n.s))) - 25);
+    }
+  });
+
+  // String names, on a strip the notes slide under.
+  g.fillStyle = colors.card; g.fillRect(0, 0, gutter, h);
+  g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center';
+  for (const s of order) {
+    g.fillStyle = colors['next-bg']; g.beginPath(); g.arc(gutter / 2, laneY(s), 13, 0, Math.PI * 2); g.fill();
+    g.fillStyle = colors.text; g.fillText(s, gutter / 2, laneY(s) + 1);
+  }
+}
+
+function drawFretboard() {
+  const { g, w } = fit($('fret'));
+  const v = view(), order = laneOrder();
+  const maxFret = Math.max(5, ...v.L.events.flatMap((e) => e.notes.map((n) => n.f)));
+  const left = 46, nutX = left + 46, right = w - 14, fw = (right - nutX) / (maxFret + 0.5);   // half a fret spare, for harmonics over the last fret
+  const sy = (s) => 36 + order.indexOf(s) * 30;
+  const top = 18, bottom = 144, mid = (top + bottom) / 2;
+  g.textBaseline = 'middle';
+
+  // Headstock end and fingerboard.
+  g.fillStyle = colors['wood-dark']; box(g, left, top, nutX - left, bottom - top, [10, 0, 0, 10]); g.fill();
+  g.fillStyle = colors.wood; box(g, nutX, top, right - nutX, bottom - top, [0, 8, 8, 0]); g.fill();
+  g.fillStyle = colors.inlay;
+  for (const f of [5, 7, 10, 12]) {
+    if (f > maxFret) continue;
+    const x = nutX + (f - 0.5) * fw;
+    for (const y of f === 12 ? [mid - 30, mid + 30] : [mid]) { g.beginPath(); g.arc(x, y, 6, 0, Math.PI * 2); g.fill(); }
+  }
+  g.strokeStyle = colors.fret; g.lineWidth = 2;
+  for (let f = 1; f <= maxFret; f++) {
+    const x = Math.round(nutX + f * fw);
+    g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom); g.stroke();
+  }
+  g.fillStyle = colors.string; g.fillRect(nutX - 3, top, 6, bottom - top);
+  const thick = { G: settings.lowG ? 3 : 1.6, C: 2.6, E: 2.1, A: 1.6 };
+  g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center';
+  for (const s of order) {
+    g.strokeStyle = colors.string; g.lineWidth = thick[s];
+    g.beginPath(); g.moveTo(left, sy(s)); g.lineTo(right, sy(s)); g.stroke();
+    g.fillStyle = colors.text; g.fillText(s, 22, sy(s) + 1);
+  }
+  g.font = '12px system-ui, sans-serif'; g.fillStyle = colors.muted;
+  for (let f = 1; f <= maxFret; f++) g.fillText(String(f), nutX + (f - 0.5) * fw, 158);
+
+  // Each coming note is a pale circle that brightens as its moment approaches,
+  // with a ring closing in on it like a countdown. The ring closes, and the
+  // circle lights up, at the moment to play: when the note's bar is centred in
+  // the "Play now" box.
+  const LEAD = 1;                // beats of warning
+  const dot = (n, away) => {     // away: beats until the note is due (0 or less = play now)
+    const x = n.h ? nutX + n.f * fw : n.f === 0 ? nutX - 24 : nutX + (n.f - 0.5) * fw, y = sy(n.s);
+    const live = away <= 0.02;
+    const near = live ? 1 : Math.max(0, 1 - away / LEAD);
+    const shape = (r) => {
+      g.beginPath();
+      if (n.h) { g.moveTo(x, y - r - 2); g.lineTo(x + r + 2, y); g.lineTo(x, y + r + 2); g.lineTo(x - r - 2, y); g.closePath(); }
+      else g.arc(x, y, r, 0, Math.PI * 2);
+    };
+    g.globalAlpha = live ? 1 : 0.45 + 0.45 * near * near;
+    shape(11);
+    g.fillStyle = live ? colors.accent : colors.dot; g.fill();
+    if (live) { g.strokeStyle = colors.dot; g.lineWidth = 2; g.stroke(); }
+    g.fillStyle = colors['dot-text'];
+    g.textAlign = 'center'; g.font = '700 12px system-ui, sans-serif';
+    g.fillText(String(n.f), x, y + 1);
+    if (!live && near > 0) {
+      g.globalAlpha = 0.3 + 0.7 * near;
+      g.beginPath(); g.arc(x, y, 12 + 16 * (1 - near), 0, Math.PI * 2);
+      g.strokeStyle = colors.accent; g.lineWidth = 2.5; g.stroke();
+    }
+    g.globalAlpha = 1;
+  };
+  if (v.done) return;
+  const first = v.events[v.idx];
+  const shown = v.events.filter((e, i) => (v.demo ? v.pos - e.t <= HIT_BEATS : i >= v.idx) &&
+    (e === first || e.t - v.pos <= LEAD));
+  // Furthest first, so the note to play now is drawn on top.
+  shown.reverse().forEach((e) => e.notes.forEach((n) => dot(n, v.idle ? Infinity : e.t - v.pos)));
+}
+
+// ---------- tuner ----------
+let lastHeard = 0;
+
+function setReference(hz) {
+  settings.a4 = Math.round(Math.min(460, Math.max(420, hz)) * 10) / 10;
+  $('a4').value = settings.a4;
+  changed();
+}
+
+function updateTuner(now) {
+  const f = listener.rms > 0.008 ? detectFundamental(buf, ctx.sampleRate) : null;
+  if (!f) {
+    if (now - lastHeard > 1.2) {
+      $('heard').textContent = micOn ? 'Listening' : 'Microphone off';
+      $('heard').classList.toggle('on', false);
+      $('needle').className = 'needle'; $('needle').style.left = '50%';
+      $('tunerNote').textContent = '–';
+      $('tunerText').textContent = micOn ? 'Pluck one string on its own.' : 'Waiting for the microphone.';
+    }
+    return;
+  }
+  lastHeard = now;
+  const m = 69 + 12 * Math.log2(f / settings.a4), near = Math.round(m), cents = Math.round((m - near) * 100);
+  const name = NOTE_NAMES[((near % 12) + 12) % 12] + (Math.floor(near / 12) - 1);
+  $('heard').textContent = `Heard ${name}`;
+  $('heard').classList.add('on');
+  $('tunerNote').textContent = name;
+  $('needle').style.left = `${50 + Math.max(-50, Math.min(50, cents))}%`;
+  $('needle').className = 'needle ' + (Math.abs(cents) <= 8 ? 'good' : 'off');
+  const open = ['G', 'C', 'E', 'A'].find((s) => midiOf({ s, f: 0 }) === near);
+  $('tunerText').textContent = (open ? `Open ${open} string. ` : '') +
+    (Math.abs(cents) <= 8 ? 'In tune.' : cents > 0 ? 'Too high, loosen slightly.' : 'Too low, tighten slightly.');
+}
+
+// ---------- main loop ----------
+function frame() {
+  requestAnimationFrame(frame);
+  if (ctx && ctx.state === 'running') {
+    updateTuner(ctx.currentTime);
+  }
+  drawBelt();
+  drawFretboard();
+}
+
+// ---------- controls ----------
+function setStatus(text, isError = false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', isError);
+}
+
+function syncButtons() {
+  const playing = run && !run.done;
+  $('startBtn').textContent = playing ? 'Stop' : 'Start';
+  $('listenBtn').disabled = !!playing;
+  const press = (id, on) => $(id).setAttribute('aria-pressed', String(on));
+  press('modeWait', settings.mode === 'wait'); press('modeTempo', settings.mode === 'tempo');
+  press('gHigh', !settings.lowG); press('gLow', settings.lowG);
+  press('aTop', !settings.gTop); press('gTop', settings.gTop);
+}
+
+function fillBars() {
+  const L = lesson();
+  settings.from = Math.min(Math.max(1, settings.from), L.barCount);
+  settings.to = Math.min(Math.max(settings.from, settings.to), L.barCount);
+  for (const [id, value] of [['fromBar', settings.from], ['toBar', settings.to]]) {
+    $(id).replaceChildren(...Array.from({ length: L.barCount }, (_, i) => new Option(String(L.firstBar + i), String(i + 1))));
+    $(id).value = String(value);
+  }
+}
+
+function changed(resetRun = true) {
+  save();
+  if (resetRun) { run = null; loadPitches(); setStatus(lesson().note); }
+  $('speedOut').textContent = `${settings.speed}%`;
+  syncButtons();
+}
+
+function init() {
+  readColors();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readColors);
+
+  const groups = [...new Set(LESSONS.map((l) => l.group))];
+  $('lesson').replaceChildren(...groups.map((name) => {
+    const og = document.createElement('optgroup');
+    og.label = name;
+    og.append(...LESSONS.filter((l) => l.group === name).map((l) => new Option(l.title, l.id)));
+    return og;
+  }));
+  $('lesson').value = lesson().id;
+  $('speed').value = settings.speed;
+  $('loop').checked = settings.loop;
+  $('click').checked = settings.click;
+  $('a4').value = settings.a4;
+  fillBars();
+
+  $('lesson').onchange = () => { settings.lesson = $('lesson').value; settings.from = 1; settings.to = 999; fillBars(); changed(); };
+  $('fromBar').onchange = () => { settings.from = +$('fromBar').value; if (settings.to < settings.from) settings.to = settings.from; fillBars(); changed(); };
+  $('toBar').onchange = () => { settings.to = +$('toBar').value; if (settings.from > settings.to) settings.from = settings.to; fillBars(); changed(); };
+  $('speed').oninput = () => { settings.speed = +$('speed').value; changed(); };
+  $('loop').onchange = () => { settings.loop = $('loop').checked; changed(false); };
+  $('click').onchange = () => { settings.click = $('click').checked; changed(false); };
+  $('modeWait').onclick = () => { settings.mode = 'wait'; changed(); };
+  $('modeTempo').onclick = () => { settings.mode = 'tempo'; changed(); };
+  $('gHigh').onclick = () => { settings.lowG = false; changed(); };
+  $('gLow').onclick = () => { settings.lowG = true; changed(); };
+  $('aTop').onclick = () => { settings.gTop = false; changed(false); };
+  $('gTop').onclick = () => { settings.gTop = true; changed(false); };
+  $('a4').onchange = () => { if (+$('a4').value) setReference(+$('a4').value); };
+  $('startBtn').onclick = () => (run && !run.done ? stop('Stopped.') : start(false));
+  $('listenBtn').onclick = () => start(true);
+  // The tuner and the settings live in their own panels, off the main screen.
+  $('tunerBtn').onclick = () => { $('tunerDlg').showModal(); enableMic(); };
+  $('settingsBtn').onclick = () => $('settingsDlg').showModal();
+  for (const d of document.querySelectorAll('dialog')) {
+    d.addEventListener('click', (e) => { if (e.target === d) d.close(); });   // click outside closes
+  }
+
+  $('version').textContent = 'v11';
+  changed();
+  requestAnimationFrame(frame);
+}
+
+init();

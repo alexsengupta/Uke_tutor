@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tuner test</title>
+<link rel="stylesheet" href="style.css?v=t1">
+<style>
+  .prompt { font-size: 20px; font-weight: 600; margin: 14px 0 6px; min-height: 28px; }
+  table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+  th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  textarea { width: 100%; height: 260px; font: 12px ui-monospace, Menlo, monospace; margin-top: 10px; box-sizing: border-box; }
+  .level { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; max-width: 320px; }
+  .level > div { height: 100%; width: 0; background: var(--now-line); }
+  ol { padding-left: 20px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Tuner test</h1></header>
+
+  <div class="card pad">
+    <p>This measures your strings several different ways, to find out why the app's tuner and your own tuner disagree.</p>
+    <ol>
+      <li>Tune the ukulele with your own tuner first, as accurately as you can.</li>
+      <li>Use the laptop's speakers, not headphones, and keep the room quiet.</li>
+      <li>Press Start, then follow the prompt: one open string at a time, plucked once and left to ring.</li>
+    </ol>
+    <p><button id="start" class="primary" type="button">Start</button>
+       <button id="redo" type="button" hidden>Start again</button></p>
+    <div class="prompt" id="prompt" aria-live="polite"></div>
+    <div class="level" aria-hidden="true"><div id="level"></div></div>
+    <p class="muted" id="hint"></p>
+  </div>
+
+  <div class="card pad" style="margin-top:10px">
+    <h2>Results</h2>
+    <table>
+      <thead><tr><th>String</th><th>Note heard</th><th>Against standard pitch (A = 440)</th><th>Steady while ringing?</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="muted" id="summary"></p>
+    <p><button id="copy" type="button" disabled>Copy the full report</button> <span class="muted" id="copied"></span></p>
+    <textarea id="report" readonly aria-label="Full report" placeholder="The full report appears here when the test finishes. Copy it and paste it into the chat."></textarea>
+  </div>
+</main>
+<script type="module" src="js/tunertest-page.js?v=t1"></script>
+</body>
+</html>

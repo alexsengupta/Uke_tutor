@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ukulele trainer</title>
+<link rel="stylesheet" href="style.css?v=11">
+</head>
+<body>
+<main>
+  <header>
+    <h1><span class="mark" aria-hidden="true"></span>Ukulele trainer</h1>
+    <div class="row">
+      <span id="heard" class="chip" aria-live="off">Microphone off</span>
+      <button id="tunerBtn" type="button">Tuner</button>
+      <button id="settingsBtn" type="button">Settings</button>
+    </div>
+  </header>
+
+  <section class="picker" aria-label="Lesson">
+    <label class="grow">Lesson
+      <select id="lesson"></select>
+    </label>
+    <label>From bar
+      <select id="fromBar"></select>
+    </label>
+    <label>to bar
+      <select id="toBar"></select>
+    </label>
+  </section>
+
+  <div class="card stage">
+    <canvas id="belt" role="img" aria-label="Notes moving towards the play box"></canvas>
+    <canvas id="fret" role="img" aria-label="Fretboard showing where the coming notes are"></canvas>
+  </div>
+
+  <section class="row transport" aria-label="Practice controls">
+    <button id="startBtn" type="button" class="primary">Start</button>
+    <button id="listenBtn" type="button">Play demo</button>
+    <div class="seg" role="group" aria-label="Mode">
+      <button id="modeWait" type="button" aria-pressed="true">Wait for me</button>
+      <button id="modeTempo" type="button" aria-pressed="false">Keep tempo</button>
+    </div>
+    <label class="inline">Speed
+      <input id="speed" type="range" min="25" max="100" step="5" value="50">
+      <span id="speedOut">50%</span>
+    </label>
+    <label class="inline"><input id="loop" type="checkbox"> Loop</label>
+    <label class="inline"><input id="click" type="checkbox"> Metronome</label>
+  </section>
+  <p id="status" class="status" aria-live="polite" aria-atomic="true"></p>
+
+  <div class="legend row">
+    <span><i class="sw hit"></i>Played</span>
+    <span><i class="sw miss"></i>Missed</span>
+    <span><i class="sw now"></i>Play now</span>
+    <span><i class="sw next"></i>Coming up</span>
+    <span class="push" id="version">old code – reload</span>
+  </div>
+</main>
+
+<dialog id="tunerDlg" aria-labelledby="tunerTitle">
+  <h2 id="tunerTitle">Tuner</h2>
+  <div class="tuner">
+    <div id="tunerNote" class="big">–</div>
+    <div class="meter" aria-hidden="true"><div class="tick"></div><div id="needle" class="needle"></div></div>
+    <div id="tunerText" class="muted">Pluck one string on its own.</div>
+  </div>
+  <p class="muted">Open strings, from the one nearest your face: G, C, E, A.</p>
+  <form method="dialog" class="row end">
+    <a href="tuner-test.html">Tuner test page</a>
+    <button type="submit" class="primary">Done</button>
+  </form>
+</dialog>
+
+<dialog id="settingsDlg" aria-labelledby="settingsTitle">
+  <h2 id="settingsTitle">Settings</h2>
+  <div class="setting">
+    <span>G string</span>
+    <div class="seg" role="group" aria-label="G string tuning">
+      <button id="gHigh" type="button" aria-pressed="true">High G</button>
+      <button id="gLow" type="button" aria-pressed="false">Low G</button>
+    </div>
+  </div>
+  <div class="setting">
+    <span>Tab layout</span>
+    <div class="seg" role="group" aria-label="Tab layout">
+      <button id="aTop" type="button" aria-pressed="true">A string on top</button>
+      <button id="gTop" type="button" aria-pressed="false">G string on top</button>
+    </div>
+  </div>
+  <div class="setting">
+    <label for="a4">Reference pitch (standard is 440)</label>
+    <span>A = <input id="a4" type="number" min="420" max="460" step="0.1" value="440"> Hz</span>
+  </div>
+  <form method="dialog" class="row end">
+    <button type="submit" class="primary">Done</button>
+  </form>
+</dialog>
+<script type="module" src="js/app.js?v=11"></script>
+</body>
+</html>
