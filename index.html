@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ukulele trainer</title>
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=15">
 </head>
 <body>
 <main>
@@ -25,6 +25,11 @@
     <label class="grow"><span id="lessonLabel">Lesson</span>
       <select id="lesson"></select>
     </label>
+    <div id="levels" class="seg" role="group" aria-label="Level" hidden>
+      <button id="lv-simple" type="button" aria-pressed="true">Simple</button>
+      <button id="lv-medium" type="button" aria-pressed="false">Medium</button>
+      <button id="lv-hard" type="button" aria-pressed="false">Hard</button>
+    </div>
     <label>From bar
       <select id="fromBar"></select>
     </label>
@@ -34,6 +39,7 @@
   </section>
 
   <div class="card stage">
+    <canvas id="chordBelt" role="img" aria-label="Chord names moving towards the strum window" hidden></canvas>
     <canvas id="belt" role="img" aria-label="Notes moving towards the play box"></canvas>
     <canvas id="fret" role="img" aria-label="Fretboard showing where the coming notes are"></canvas>
   </div>
@@ -104,6 +110,6 @@
     <button type="submit" class="primary">Done</button>
   </form>
 </dialog>
-<script type="module" src="js/app.js?v=14"></script>
+<script type="module" src="js/app.js?v=15"></script>
 </body>
 </html>

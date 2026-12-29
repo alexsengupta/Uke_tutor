@@ -107,7 +107,7 @@ for (const shift of [1, -1, 2]) {
 
 // Chords tab: a change only counts if the new chord is really the one played.
 {
-  const by = (id) => LESSONS.find((l) => l.id === id).events;
+  const by = (id) => LESSONS.find((l) => l.id === id + '-simple').events;
   const ch = (name) => by('chords-C-Am-F-G').concat(by('chords-G-Em-C-D'), by('chords-Dm-G7-C-C'), by('chords-F-Bb-C7-F')).find((e) => e.chord === name);
   for (const [want, played] of [['C Am', 'C C'], ['Am C', 'Am Am'], ['Am F', 'Am Am'], ['F G', 'F F'], ['C F', 'C Am'], ['Dm G7', 'Dm Dm'], ['G Em', 'G G']]) {
     for (const lowG of [false, true]) {

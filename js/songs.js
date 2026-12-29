@@ -158,8 +158,29 @@ export const CHORDS = {
   C: '0003', Am: '2000', F: '2010', G: '0232', G7: '0212', D: '2220', Dm: '2210', Em: '0432', E7: '1202',
   A: '2100', A7: '0100', C7: '0001', D7: '2223', Bb: '3211',
 };
-// One strum of a chord, lasting a whole bar.
-const strum = (name) => `[${name}]${[...CHORDS[name]].map((f, i) => 'GCEA'[i] + f).join('+')}:4`;
+// One strum of a chord, lasting `beats`.
+const strum = (name, beats = 4) => `[${name}]${[...CHORDS[name]].map((f, i) => 'GCEA'[i] + f).join('+')}:${beats}`;
+
+// Three levels of each progression. Simple is one strum a bar. Medium is twice
+// as long and mixes whole-bar and half-bar changes. Hard adds quick changes,
+// changes off the beat, and the chords out of their usual order.
+// For four-chord progressions the bars are written as "chord:beats", the
+// chord being its place (0-3) in the progression.
+const MEDIUM = ['0:4', '1:4', '2:2 3:2', '0:4', '1:2 2:2', '3:4', '0:2 1:2', '2:2 3:2'];
+const HARD = ['0:2 1:2', '2:2 3:2', '0:1 1:1 2:2', '3:4', '3:2 2:2', '1:2 0:2', '0:3 1:1', '2:3 3:1',
+  '0:1.5 1:2.5', '2:1.5 3:2.5', '0:1 2:1 1:1 3:1', '0:4'];
+function levelBars(names, level) {
+  if (level === 'simple') return names.map((n) => strum(n));
+  if (names.length === 4) {
+    return (level === 'medium' ? MEDIUM : HARD).map((bar) => bar.split(' ').map((x) => {
+      const [i, beats] = x.split(':');
+      return strum(names[+i], +beats);
+    }).join(' '));
+  }
+  // Longer progressions (the blues) keep their order; the strumming rhythm changes.
+  const shapes = level === 'medium' ? [[4], [2, 2]] : [[1.5, 2.5], [1, 1, 2], [2, 1, 1], [3, 1]];
+  return names.map((n, k) => shapes[k % shapes.length].map((beats) => strum(n, beats)).join(' '));
+}
 const PROGRESSIONS = [
   ['Two-chord changes', 'C Am C Am'], ['Two-chord changes', 'C F C F'], ['Two-chord changes', 'F G7 F G7'],
   ['Two-chord changes', 'G C G C'], ['Two-chord changes', 'Am F Am F'], ['Two-chord changes', 'Dm G7 Dm G7'],
@@ -230,11 +251,14 @@ export const LESSONS = [
     })),
     build({ ...p, title: `${p.group} · Whole piece` }),
   ]),
-  ...PROGRESSIONS.map(([group, names, title]) => build({
-    id: `chords-${names.replace(/\s+/g, '-')}`, group, title: title || names.split(/\s+/).join(' – '), kind: 'chords',
-    bpm: 120, beatsPerBar: 4, bars: names.split(/\s+/).map(strum),
-  })),
-];
+  ...PROGRESSIONS.flatMap(([group, names, title]) => ['simple', 'medium', 'hard'].map((level) => ({
+    ...build({
+      id: `chords-${names.replace(/\s+/g, '-')}-${level}`, group, title: title || names.split(/\s+/).join(' – '), kind: 'chords',
+      bpm: 120, beatsPerBar: 4, bars: levelBars(names.split(/\s+/), level),
+    }),
+    base: `chords-${names.replace(/\s+/g, '-')}`, level,
+  }))),
+].map((l) => ({ base: l.id, ...l }));
 
 // How many semitones above the open string a note sounds.
 export const semitones = (n) => (n.h ? ({ 12: 12, 7: 19, 5: 24 })[n.f] ?? n.f : n.f);
